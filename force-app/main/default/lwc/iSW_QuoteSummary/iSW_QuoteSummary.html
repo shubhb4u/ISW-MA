@@ -1,0 +1,85 @@
+<template>
+    <div class="quote-summary-container">
+        <lightning-card>
+            <!-- Loading State -->
+            <template if:true={isLoading}>
+                <div class="loading-container">
+                    <lightning-spinner alternative-text="Loading quote..." size="large"></lightning-spinner>
+                    <!-- <p class="loading-text">Preparing your order...</p> -->
+                </div>
+            </template>
+
+            <!-- Error State -->
+            <template if:true={errorMessage}>
+                <div class="error-container">
+                    <lightning-icon icon-name="utility:error" size="small" variant="error"></lightning-icon>
+                    <p class="error-text">{errorMessage}</p>
+                </div>
+            </template>
+
+            <!-- Quote Summary -->
+            <template if:true={hasQuote}>
+                <div class="summary-content">
+                    <!-- Header -->
+                    <div class="summary-header">
+                        <h2 class="summary-title">Order Summary</h2>
+                        <template if:true={isExistingQuote}>
+                            <div class="updated-badge">
+                                <lightning-icon icon-name="utility:success" size="xx-small"></lightning-icon>
+                                <span>Updated</span>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Quote Details -->
+                    <div class="summary-body">
+                        <div class="summary-row">
+                            <span class="label">Quote</span>
+                            <span class="value">{quoteName}</span>
+                        </div>
+                        
+                        <div class="summary-row">
+                            <span class="label">Items</span>
+                            <span class="value">1</span>
+                        </div>
+
+                        <div class="summary-row">
+                            <span class="label">Tax</span>
+                            <span class="value">$0.00</span>
+                        </div>
+
+                        <div class="summary-row">
+                            <span class="label">Subtotal</span>
+                            <span class="value">${netAmount}</span>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <!-- Total -->
+                        <div class="summary-row total-row">
+                            <span class="label-total">Total</span>
+                            <span class="value-total">${netAmount}</span>
+                        </div>
+                    </div>
+
+                    <!-- Free Trial Message -->
+                    <template if:true={isFreeTrialOrder}>
+                        <div class="free-trial-message">
+                            <lightning-icon icon-name="utility:info" size="x-small"></lightning-icon>
+                            <span>No charges applicable. Validate card to start free trial</span>
+                        </div>
+                    </template>
+
+                    <!-- Checkout Button -->
+                    <div class="button-container">
+                        <button
+                            onclick={handleCheckout}
+                            disabled={isCheckoutDisabled}
+                            class="checkout-button"
+                        >{buttonLabel}</button>
+                    </div>
+                </div>
+            </template>
+        </lightning-card>
+    </div>
+</template> 

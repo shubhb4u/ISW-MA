@@ -1,0 +1,40 @@
+<template>
+    <div class="signup-container">
+        <template if:false={captchaTokenVerified}>
+            <div class="recaptcha-card">
+                <iframe class="recaptcha-box" src={navigateTo} name="captchaFrame" onload={captchaLoaded}></iframe>
+            </div>
+        </template>
+        <template if:true={captchaTokenVerified}>
+            <div class="signup-card">
+                <form onsubmit={handleSubmit}>
+                    <div class="form-group">
+                        <label for="firstName">First Name</label>
+                        <input name="firstName" type="text" class="input" value={formData.firstName} oninput={handleInputChange}/>
+                    </div>
+    
+                    <div class="form-group">
+                        <label for="lastName"><span class="required">*</span>Last Name</label>
+                        <input name="lastName" type="text" class="input" value={formData.lastName} oninput={handleInputChange} required />
+                    </div>
+    
+                    <div class="form-group">
+                        <label for="email"><span class="required">*</span>Email</label>
+                        <input name="email" type="email" class="input" value={formData.email} oninput={handleInputChange} required />
+                    </div>
+    
+                    <div class="form-group">
+                        <label for="companyName">Company Name</label>
+                        <input name="companyName" type="text" class="input" value={formData.companyName} oninput={handleInputChange} />
+                    </div>
+    
+                    <button type="submit" class="signup-button" disabled={isSignupDisabled}>Sign Up</button>
+                </form>
+    
+                <div class="login-link">
+                    <a href="javascript:void(0);">Already have an account?</a>
+                </div>
+            </div>
+        </template>
+    </div>
+</template>
