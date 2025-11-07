@@ -2,6 +2,11 @@
 <ApexClass xmlns="http://soap.sforce.com/2006/04/metadata">
     <apiVersion>64.0</apiVersion>
     <packageVersions>
+        <majorNumber>14</majorNumber>
+        <minorNumber>0</minorNumber>
+        <namespace>AVA_SFCPQ</namespace>
+    </packageVersions>
+    <packageVersions>
         <majorNumber>256</majorNumber>
         <minorNumber>0</minorNumber>
         <namespace>SBQQ</namespace>

@@ -6,10 +6,5 @@
         <minorNumber>0</minorNumber>
         <namespace>BMI_SF_NS</namespace>
     </packageVersions>
-    <packageVersions>
-        <majorNumber>2</majorNumber>
-        <minorNumber>6</minorNumber>
-        <namespace>DNBConnect</namespace>
-    </packageVersions>
     <status>Active</status>
 </ApexClass>

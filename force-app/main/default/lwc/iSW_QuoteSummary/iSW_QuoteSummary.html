@@ -1,11 +1,29 @@
+<!--
+  @description       : 
+  @author            : ChangeMeIn@UserSettingsUnder.SFDoc
+  @group             : 
+  @last modified on  : 11-06-2025
+  @last modified by  : ChangeMeIn@UserSettingsUnder.SFDoc
+-->
 <template>
     <div class="quote-summary-container">
-        <lightning-card>
-            <!-- Loading State -->
+            <!-- Loading State (Initial Quote Creation) -->
             <template if:true={isLoading}>
-                <div class="loading-container">
-                    <lightning-spinner alternative-text="Loading quote..." size="large"></lightning-spinner>
-                    <!-- <p class="loading-text">Preparing your order...</p> -->
+                <div class="fullscreen-overlay">
+                    <div class="overlay-content">
+                        <!-- Modern Animated Loader -->
+                        <div class="loader-container">
+                            <div class="loading-ring"></div>
+                            <div class="loading-ring"></div>
+                            <div class="loading-ring"></div>
+                            <div class="payment-icon">🛍️</div>
+                        </div>
+        
+                        <div class="warning-box">
+                            <span class="warning-icon">❄️</span>
+                            <span class="warning-text">Processing your order please wait...</span>
+                        </div>
+                    </div>
                 </div>
             </template>
 
@@ -17,69 +35,106 @@
                 </div>
             </template>
 
-            <!-- Quote Summary -->
-            <template if:true={hasQuote}>
-                <div class="summary-content">
-                    <!-- Header -->
-                    <div class="summary-header">
-                        <h2 class="summary-title">Order Summary</h2>
-                        <template if:true={isExistingQuote}>
-                            <div class="updated-badge">
-                                <lightning-icon icon-name="utility:success" size="xx-small"></lightning-icon>
-                                <span>Updated</span>
-                            </div>
-                        </template>
-                    </div>
-
-                    <!-- Quote Details -->
-                    <div class="summary-body">
-                        <div class="summary-row">
-                            <span class="label">Quote</span>
-                            <span class="value">{quoteName}</span>
+            <!-- Processing Payment (Creating Stripe Session) -->
+            <template if:true={isProcessing}>
+                <div class="fullscreen-overlay">
+                    <div class="overlay-content">
+                        <!-- Modern Animated Loader -->
+                        <div class="loader-container">
+                            <div class="loading-ring"></div>
+                            <div class="loading-ring"></div>
+                            <div class="loading-ring"></div>
+                            <div class="payment-icon">🛒</div>
                         </div>
-                        
-                        <div class="summary-row">
-                            <span class="label">Items</span>
-                            <span class="value">1</span>
+                        <div>
+                            <span>Redirecting...</span>
                         </div>
-
-                        <div class="summary-row">
-                            <span class="label">Tax</span>
-                            <span class="value">$0.00</span>
-                        </div>
-
-                        <div class="summary-row">
-                            <span class="label">Subtotal</span>
-                            <span class="value">${netAmount}</span>
-                        </div>
-
-                        <div class="divider"></div>
-
-                        <!-- Total -->
-                        <div class="summary-row total-row">
-                            <span class="label-total">Total</span>
-                            <span class="value-total">${netAmount}</span>
-                        </div>
-                    </div>
-
-                    <!-- Free Trial Message -->
-                    <template if:true={isFreeTrialOrder}>
-                        <div class="free-trial-message">
-                            <lightning-icon icon-name="utility:info" size="x-small"></lightning-icon>
-                            <span>No charges applicable. Validate card to start free trial</span>
-                        </div>
-                    </template>
-
-                    <!-- Checkout Button -->
-                    <div class="button-container">
-                        <button
-                            onclick={handleCheckout}
-                            disabled={isCheckoutDisabled}
-                            class="checkout-button"
-                        >{buttonLabel}</button>
                     </div>
                 </div>
             </template>
-        </lightning-card>
+
+            <!-- Quote Summary (Default State) -->
+            <template if:true={hasQuote}>
+                <template if:false={isProcessing}>
+                    <template if:false={showWaitingForPayment}>
+                        <div class="summary-content">
+                            <!-- Header -->
+                            <div class="summary-header">
+                                <h2 class="summary-title">Cart Summary</h2>
+                            </div>
+
+                            <!-- Quote Details -->
+                            <div class="summary-body">
+                                <div class="summary-row">
+                                    <span class="label">Quote</span>
+                                    <span class="value">{quoteName}</span>
+                                </div>
+
+                                <div class="summary-row">
+                                    <span class="label">Items</span>
+                                    <span class="value">1</span>
+                                </div>
+
+                                <div class="summary-row">
+                                    <span class="label">Tax</span>
+                                    <span class="value">{CurrencyIsoCode} {taxAmount}</span>
+                                </div>
+
+                                <div class="summary-row">
+                                    <span class="label">Subtotal</span>
+                                    <span class="value">{CurrencyIsoCode} {subtotal}</span>
+                                </div>
+
+                                <div class="divider"></div>
+
+                                <!-- Total -->
+                                <div class="summary-row total-row">
+                                    <span class="label-total">Total</span>
+                                    <span class="value-total">{CurrencyIsoCode} {netAmount}</span>
+                                </div>
+                            </div>
+
+                            <!-- Free Trial Message -->
+                            <template if:true={isFreeTrialOrder}>
+                                <div class="free-trial-message">
+                                    <lightning-icon icon-name="utility:info" size="x-small"></lightning-icon>
+                                    <span>No charges applicable. Validate card to start free trial</span>
+                                </div>
+                            </template>
+
+                            <!-- Checkout Button -->
+                            <div class="button-container">
+                                <button onclick={handleCheckout} disabled={isCheckoutDisabled} class="checkout-button">
+                                    {buttonLabel}
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </template>
+            </template>
     </div>
-</template> 
+
+    <!-- ✅ UPDATED FULL-SCREEN OVERLAY - Waiting for Payment with Modern Loader -->
+    <template if:true={showWaitingForPayment}>
+        <div class="fullscreen-overlay">
+            <div class="overlay-content">
+                <!-- Modern Animated Loader -->
+                <div class="loader-container">
+                    <div class="loading-ring"></div>
+                    <div class="loading-ring"></div>
+                    <div class="loading-ring"></div>
+                    <div class="payment-icon">💳</div>
+                </div>
+
+                <h2 class="overlay-title">Payment Window Opened</h2>
+                <p class="overlay-text">Please complete your payment in the new tab.</p>
+                <p class="overlay-text">This page will automatically redirect when payment is confirmed.</p>
+                
+                <div class="warning-box">
+                    <span class="warning-icon">⚠️</span>
+                    <span class="warning-text">Please keep this tab open</span>
+                </div>
+            </div>
+        </div>
+    </template>
+</template>

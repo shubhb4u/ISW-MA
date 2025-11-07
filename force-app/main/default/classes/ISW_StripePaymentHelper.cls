@@ -175,30 +175,6 @@ public without sharing class ISW_StripePaymentHelper {
         return response;
     }
     
-    /**
-     * @description Process paid quotes with single payment for total amount
-     */
-    private static PaymentResponse processSinglePayment(QuoteAnalysis analysis, String quoteId, String cartId) {
-        PaymentResponse response = new PaymentResponse();
-        
-        try {
-            // Get customer email
-            String customerEmail = getCurrentUserEmail();
-            
-            // Create checkout session with single line item for total amount
-            String checkoutUrl = createPaymentCheckoutSession(analysis, customerEmail, quoteId, cartId);
-            
-            // Extract session ID from response for tracking
-            response.paymentUrl = checkoutUrl;
-            response.paymentId = 'checkout_session'; // Will be updated with actual session ID
-            response.paymentType = 'single_payment';
-            
-        } catch (Exception e) {
-            throw new AuraHandledException('Single payment processing failed: ' + e.getMessage());
-        }
-        
-        return response;
-    }
     
     /**
      * @description Create Setup Intent for $0 quote validation
@@ -235,7 +211,6 @@ public without sharing class ISW_StripePaymentHelper {
             '&expires_at=' + (System.now().addHours(24).getTime() / 1000) +
             '&billing_address_collection=required' +
             '&payment_method_types[]=card' +
-            // ✅ Metadata will be attached to the auto-created SetupIntent
             '&metadata[quoteId]=' + EncodingUtil.urlEncode(quoteId, 'UTF-8') +
             '&metadata[cartId]=' + EncodingUtil.urlEncode(cartId, 'UTF-8') +
             '&metadata[source]=salesforce_b2b_commerce' +
@@ -249,32 +224,57 @@ public without sharing class ISW_StripePaymentHelper {
     }
     
     /**
+     * @description Process paid quotes with single payment for total amount
+     */
+    private static PaymentResponse processSinglePayment(QuoteAnalysis analysis, String quoteId, String cartId) {
+        PaymentResponse response = new PaymentResponse();
+        
+        try {
+            // ✅ Get customer email
+            String customerEmail = getCurrentUserEmail();
+            
+            // ✅ Get or create Stripe customer (same logic as setup mode)
+            String customerId = getOrCreateStripeCustomer(customerEmail);
+            
+            // ✅ Pass customer ID (not email)
+            String checkoutUrl = createPaymentCheckoutSession(analysis, customerId, quoteId, cartId);
+            
+            response.paymentUrl = checkoutUrl;
+            response.paymentId = 'checkout_session';
+            response.paymentType = 'single_payment';
+            
+        } catch (Exception e) {
+            throw new AuraHandledException('Single payment processing failed: ' + e.getMessage());
+        }
+        
+        return response;
+    }
+
+    /**
      * @description Create checkout session for single payment (any amount > $0)
      */
-    private static String createPaymentCheckoutSession(QuoteAnalysis analysis, String customerEmail, String quoteId, String cartId) {
+    private static String createPaymentCheckoutSession(QuoteAnalysis analysis, String customerId, String quoteId, String cartId) {
         String successUrl = getSuccessUrl(quoteId);
         String cancelUrl = getCancelUrl();
         
-        // Convert to cents
         Integer amountInCents = Math.round(analysis.totalAmount * CENTS_MULTIPLIER);
         
         String requestBody = 'mode=payment' +
-                           '&success_url=' + EncodingUtil.urlEncode(successUrl, 'UTF-8') +
-                           '&cancel_url=' + EncodingUtil.urlEncode(cancelUrl, 'UTF-8') +
-                           '&customer_email=' + EncodingUtil.urlEncode(customerEmail, 'UTF-8') +
-                           // Save payment method for future use
-                           '&payment_intent_data[setup_future_usage]=off_session' +
-                           // Single line item for total amount
-                           '&line_items[0][price_data][currency]=' + EncodingUtil.urlEncode(analysis.curr.toLowerCase(), 'UTF-8') +
-                           '&line_items[0][price_data][product_data][name]=' + EncodingUtil.urlEncode(analysis.description, 'UTF-8') +
-                           '&line_items[0][price_data][unit_amount]=' + amountInCents +
-                           '&line_items[0][quantity]=1' +
-                           // Metadata
-                           '&metadata[quoteId]=' + EncodingUtil.urlEncode(quoteId, 'UTF-8') +
-                           '&metadata[cartId]=' + EncodingUtil.urlEncode(cartId, 'UTF-8') +
-                           '&metadata[source]=salesforce_b2b_commerce' +
-                           '&metadata[itemCount]=' + analysis.itemCount +
-                           '&metadata[totalAmount]=' + analysis.totalAmount;
+                        '&success_url=' + EncodingUtil.urlEncode(successUrl, 'UTF-8') +
+                        '&cancel_url=' + EncodingUtil.urlEncode(cancelUrl, 'UTF-8') +
+                        '&customer=' + EncodingUtil.urlEncode(customerId, 'UTF-8') +
+                        '&payment_intent_data[setup_future_usage]=off_session' +
+                        // Line items
+                        '&line_items[0][price_data][currency]=' + EncodingUtil.urlEncode(analysis.curr.toLowerCase(), 'UTF-8') +
+                        '&line_items[0][price_data][product_data][name]=' + EncodingUtil.urlEncode(analysis.description, 'UTF-8') +
+                        '&line_items[0][price_data][unit_amount]=' + amountInCents +
+                        '&line_items[0][quantity]=1' +
+                        // Metadata
+                        '&metadata[quoteId]=' + EncodingUtil.urlEncode(quoteId, 'UTF-8') +
+                        '&metadata[cartId]=' + EncodingUtil.urlEncode(cartId, 'UTF-8') +
+                        '&metadata[source]=salesforce_b2b_commerce' +
+                        '&metadata[itemCount]=' + analysis.itemCount +
+                        '&metadata[totalAmount]=' + analysis.totalAmount;
         
         Map<String, Object> response = makeStripeAPICall('/v1/checkout/sessions', 'POST', requestBody);
         return (String) response.get('url');

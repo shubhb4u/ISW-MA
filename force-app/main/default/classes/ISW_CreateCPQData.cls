@@ -97,7 +97,7 @@ public without sharing class ISW_CreateCPQData {
 
         List<Opportunity> existingList = [
             SELECT Id, Name, ISW_Cart_Id__c,(SELECT Id, SBQQ__NetAmount__c, SBQQ__LineItemCount__c, Name FROM SBQQ__Quotes2__r  Order by lastModifiedDate desc LIMIT 1) FROM Opportunity WHERE ISW_Cart_Id__c = :cartId 
-            AND (StageName != 'Closed Won' OR StageName != 'Closed Lost')
+            AND StageName NOT IN ('Closed Won', 'Closed Lost')
             LIMIT 1
         ];
         
@@ -144,7 +144,6 @@ public without sharing class ISW_CreateCPQData {
                 opp.Ship_To__c = setBillTo(cart.AccountId);
                 opp.Product_Line__c = productLine;
                 opp.CurrencyIsoCode = cart.CurrencyIsoCode;
-                opp.Automated_Web_Order__c = false;
                 opp.Primary_ERP_System1__c = 'a6scX000000uAIsQAM';//-----------Change this ___________
                 oppList.add(opp);
             }
@@ -162,8 +161,12 @@ public without sharing class ISW_CreateCPQData {
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
             System.debug('Quote Lines Created: ' + quoteLineList.size());
 
-            SBQQ__Quote__c createdQuote = [SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c, 
-            ApprovalStatus__c, SBQQ__ExpirationDate__c 
+            // Enable tax calculation after quote lines are created
+            quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
+            update quote;
+
+            SBQQ__Quote__c createdQuote = [SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,
+            ApprovalStatus__c, SBQQ__ExpirationDate__c , AVA_SFCPQ__SalesTaxAmount__c
             FROM SBQQ__Quote__c WHERE Id = :quote.Id];
 
             System.debug('Quote Summary - Name: ' + createdQuote.Name + ', NetAmount: ' + createdQuote.SBQQ__NetAmount__c + ', LineCount: ' + createdQuote.SBQQ__LineItemCount__c);
@@ -175,6 +178,7 @@ public without sharing class ISW_CreateCPQData {
             // summary.lineItemCount = Integer.valueOf(createdQuote.SBQQ__LineItems__r[0].SBQQ__Quantity__c);
             summary.status = createdQuote.ApprovalStatus__c;
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
+            summary.totalTaxAmount = createdQuote.AVA_SFCPQ__SalesTaxAmount__c;
             summary.opportunityId = oppList[0].Id;
 
             Response.quoteSummary = summary;
@@ -224,13 +228,14 @@ public without sharing class ISW_CreateCPQData {
             
             SBQQ__Quote__c quoteToUpdate = new SBQQ__Quote__c(
                 Id = checkResult.quoteId,
-                SBQQ__ExpirationDate__c = Date.today().addDays(30)
+                SBQQ__ExpirationDate__c = Date.today().addDays(30),
+                AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true
             );
-            System.debug('Updating quote expiration date');
+            System.debug('Updating quote expiration date and enabling tax calculation');
             update quoteToUpdate;
             
             SBQQ__Quote__c updatedQuote = [
-                SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c 
+                SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, AVA_SFCPQ__SalesTaxAmount__c 
                 FROM SBQQ__Quote__c 
                 WHERE Id = :checkResult.quoteId
             ];
@@ -245,6 +250,7 @@ public without sharing class ISW_CreateCPQData {
             summary.status = updatedQuote.ApprovalStatus__c;
             summary.expirationDate = updatedQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
+            summary.totalTaxAmount = updatedQuote.AVA_SFCPQ__SalesTaxAmount__c;
             
             response.quoteSummary = summary;
             response.success = true;
@@ -289,10 +295,14 @@ public without sharing class ISW_CreateCPQData {
             System.debug('Creating Quote Lines');
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
             System.debug('Quote Lines Created: ' + quoteLineList.size());
-            
+
+            // Enable tax calculation after quote lines are created
+            quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
+            update quote;
+
             SBQQ__Quote__c createdQuote = [
-                SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, (select SBQQ__Quantity__c, SBQQ__Number__c from SBQQ__LineItems__r)
-                FROM SBQQ__Quote__c 
+                SELECT Id, Name, SBQQ__NetAmount__c, AVA_SFCPQ__SalesTaxAmount__c,SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, (select SBQQ__Quantity__c, SBQQ__Number__c from SBQQ__LineItems__r)
+                FROM SBQQ__Quote__c
                 WHERE Id = :quote.Id
             ];
             
@@ -306,6 +316,7 @@ public without sharing class ISW_CreateCPQData {
             summary.status = createdQuote.ApprovalStatus__c;
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
+            summary.totalTaxAmount = createdQuote.AVA_SFCPQ__SalesTaxAmount__c;
             
             response.quoteSummary = summary;
             response.success = true;
@@ -353,7 +364,8 @@ public without sharing class ISW_CreateCPQData {
         quote.CurrencyIsoCode = currencyCode;
         quote.SBQQ__StartDate__c = System.Today();
         quote.SBQQ__EndDate__c = System.Today().addDays(30);
-        
+        // quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
+
         insert quote;
         System.debug('Quote Created - ID: ' + quote.Id);
         return quote;
@@ -379,7 +391,8 @@ public without sharing class ISW_CreateCPQData {
             
             quoteLine.SBQQ__PricingMethod__c = cartItem.Product2.SBQQ__PricingMethod__c != null ? cartItem.Product2.SBQQ__PricingMethod__c : 'List';
             quoteLine.SBQQ__PricebookEntryId__c = priceBookEntryMap.get(key)?.Id;
-            quoteLine.SBQQ__ChargeType__c = 'One-Time';
+            // quoteLine.SBQQ__ChargeType__c = 'One-Time'; //---- Product field - SBQQ__ChargeType__c ----
+            quoteLine.SBQQ__ChargeType__c = productMap.get(cartItem.Product2Id).SBQQ__ChargeType__c;
             quoteLine.SR_Effective_Start_Date__c = System.Today();
             quoteLine.SR_Effective_End_Date__c = System.Today().addDays(30);
             
@@ -444,7 +457,7 @@ public without sharing class ISW_CreateCPQData {
         System.debug('=== Setting Product Map ===');
         System.debug('Product IDs Count: ' + productIdsInCart.size());
         
-        Map<Id, Product2> localProductMap = new Map<Id, Product2>([Select Id, Name, SBQQ__SubscriptionPricing__c, SBQQ__SubscriptionType__c, SBQQ__SubscriptionTerm__c, SBQQ__SubscriptionBase__c from Product2 where SBQQ__SubscriptionPricing__c != null and SBQQ__SubscriptionType__c != null AND Id IN : productIdsInCart]);
+        Map<Id, Product2> localProductMap = new Map<Id, Product2>([Select Id, Name, SBQQ__SubscriptionPricing__c, SBQQ__SubscriptionType__c, SBQQ__SubscriptionTerm__c, SBQQ__ChargeType__c, SBQQ__SubscriptionBase__c from Product2 where SBQQ__SubscriptionPricing__c != null and SBQQ__SubscriptionType__c != null AND Id IN : productIdsInCart]);
         
         System.debug('Subscription Products Found: ' + localProductMap.size());
         return localProductMap;
@@ -539,34 +552,16 @@ public without sharing class ISW_CreateCPQData {
         }
     }
 
-    // private static Boolean shouldBypassValidation() {
-    //     System.debug('=== Checking if user should bypass validation ===');
-        
-    //     List<PermissionSetAssignment> psa = [SELECT Id FROM PermissionSetAssignment 
-    //     WHERE AssigneeId = :UserInfo.getUserId() AND PermissionSet.Name = 'B2BBuyer' LIMIT 1];
+    @AuraEnabled
+    public static String getCartStatus(Id cartId) {
+        try {
+            WebCart cart = [SELECT Status FROM WebCart WHERE Id = :cartId LIMIT 1];
+            return cart.Status;
+        } catch (Exception e) {
+            throw new AuraHandledException('Error: ' + e.getMessage());
+        }
+    }
 
-    //     Boolean shouldBypass = !psa.isEmpty();
-    //     System.debug('User has B2BBuyer permission set: ' + shouldBypass);
-        
-    //     return shouldBypass;
-    // }   
-
-    // private static void setValidationBypass(Boolean bypass) {
-    //     System.debug('=== Setting Validation Bypass ===');
-    //     System.debug('Bypass value: ' + bypass);
-        
-    //     if(!shouldBypassValidation()) {
-    //         System.debug('User does not have bypass permission. Skipping setting update.');
-    //         return; 
-    //     }
-        
-    //     Automation_Settings__c settings = Automation_Settings__c.getInstance();
-    //     settings.Disable_Quote_Automation__c = bypass;
-        
-    //     System.debug('Updating Automation_Settings__c - Disable_Quote_Automation__c: ' + bypass);
-    //     upsert settings;
-    //     System.debug('Automation settings updated successfully');
-    // }
 
     public class QuoteResponse{
         @AuraEnabled
@@ -594,6 +589,9 @@ public without sharing class ISW_CreateCPQData {
         public Date expirationDate { get; set; }
         @AuraEnabled
         public Id opportunityId { get; set; }
+        @AuraEnabled
+        public Decimal totalTaxAmount { get; set; }     
+        
     }
 
     public class OpportunityCheckResult {
