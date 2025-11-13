@@ -8,129 +8,112 @@ public without sharing class ISW_CreateCPQData {
     
     @AuraEnabled
     public static QuoteResponse createOpportunitiesAndQuotesFromCartData(String cartId){
-        System.debug('=== START: createOpportunitiesAndQuotesFromCartData ===');
-        System.debug('Input CartId: ' + cartId);
-
-        if(cartId == null){
-            System.debug('ERROR: Cart ID is null');
-            throw new AuraHandledException('Cart ID is required');
-        }
         
-        Map<Id, WebCart> cartMap = new Map<Id, webCart>([SELECT Id, AccountId, account.Name, WebStoreId, GrandTotalAmount,currencyIsoCode, OwnerId,(select Id, Product2Id, Quantity,UnitAdjustedPrice, TotalPrice,NetUnitPrice, SalesPrice, Product2.SBQQ__SubscriptionType__c, Product2.SBQQ__SubscriptionPricing__c,Product2.SBQQ__PricingMethod__c, Product2.ProductLine__c, CurrencyIsoCode from CartItems) FROM WebCart WHERE Id = :cartId]);
-        System.debug('Cart Query Result - Found ' + cartMap.size() + ' cart(s)');
-
-        if(cartMap.isEmpty()){
-            System.debug('ERROR: Cart not found for ID: ' + cartId);
-            QuoteResponse errorResponse = new QuoteResponse();
-            errorResponse.success = false;
-            errorResponse.message = 'Cart not found';
-            return errorResponse;
-        }
-
-        WebCart cart = cartMap.get(cartId);
-        System.debug('Cart Details - AccountId: ' + cart.AccountId + ', GrandTotal: ' + cart.GrandTotalAmount);
-
-        if(cart.CartItems == null || cart.CartItems.isEmpty()){
-            System.debug('ERROR: Cart is empty - No cart items found');
-            QuoteResponse errorResponse = new QuoteResponse();
-            errorResponse.success = false;
-            errorResponse.message = 'Cart is empty';
-            return errorResponse;
-        }
-
-        System.debug('Cart Items Count: ' + cart.CartItems.size());
-
-        Set<Id> productIdsInCart = new Set<Id>();
-        for(CartItem ct: cart.cartItems){
-            if(ct.Product2Id != null){
-                productIdsInCart.add(ct.Product2Id);
+        try {
+            if(cartId == null){
+                throw new AuraHandledException('Cart ID is required');
             }
-        }
-        System.debug('Unique Product IDs in Cart: ' + productIdsInCart.size());
-
-        String productLineForOpportunity = getProductLineForOpportunity(cart.cartItems);
-        System.debug('Determined Product Line: ' + productLineForOpportunity);
-
-        Account acc = [Select CurrencyIsoCode FROM Account WHERE Id = :cart.AccountId LIMIT 1];
-        String AccountCurrencyIsoCode = acc.CurrencyIsoCode;
-        System.debug('Account Currency: ' + AccountCurrencyIsoCode);
-        
-        if(String.isBlank(AccountCurrencyIsoCode)){
-            System.debug('ERROR: Account currency is not set for Account: ' + cart.AccountId);
-            QuoteResponse errorResponse = new QuoteResponse();
-            errorResponse.success = false;
-            errorResponse.message = 'Account currency is not set';
-            return errorResponse;
-        }
-
-        priceBookEntryMap = setPriceBookEntryMap(AccountCurrencyIsoCode, productIdsInCart);
-        productMap = setProductMap(productIdsInCart);
-        contactId = setContact(cart.OwnerID, cart.AccountId);
-        System.debug('contactId: ' + contactId);
-
-        if(priceBookId == null){
-            System.debug('ERROR: No pricebook found for currency: ' + AccountCurrencyIsoCode);
-            QuoteResponse errorResponse = new QuoteResponse();
-            errorResponse.success = false;
-            errorResponse.message = 'No pricebook found for currency: ' + AccountCurrencyIsoCode;
-            return errorResponse;
-        }
-
-        OpportunityCheckResult checkResult = verifyExistingOpportunityAndQuote(cartId);
-        System.debug('Opportunity Check - Exists: ' + checkResult.exists + ', OppId: ' + checkResult.opportunityId + ', QuoteId: ' + checkResult.quoteId);
-
-        if(checkResult.exists && checkResult.quoteId != null){
-            System.debug('PATH A: Updating existing quote');
-            return updateExistingQuote(checkResult, cartMap);
-        } else if(checkResult.exists && checkResult.quoteId == null){
-            System.debug('PATH B: Creating quote for existing opportunity');
-            return createQuoteForExistingOpportunity(checkResult, cartMap);
-        } else {
-            System.debug('PATH C: Creating new opportunity and quote');
-            return createNewOpportunityAndQuote(cartMap, productLineForOpportunity);
+            
+            Map<Id, WebCart> cartMap = new Map<Id, webCart>([SELECT Id, AccountId, account.Name, WebStoreId, GrandTotalAmount,currencyIsoCode, OwnerId,(select Id, Product2Id, Quantity,UnitAdjustedPrice,product2.Family, TotalPrice,NetUnitPrice, SalesPrice, Product2.SBQQ__SubscriptionType__c, Product2.SBQQ__SubscriptionPricing__c,Product2.SBQQ__PricingMethod__c, Product2.ProductLine__c, CurrencyIsoCode from CartItems) FROM WebCart WHERE Id = :cartId]);
+            
+            if(cartMap.isEmpty()){
+                QuoteResponse errorResponse = new QuoteResponse();
+                errorResponse.success = false;
+                errorResponse.message = 'Cart not found';
+                return errorResponse;
+            }
+            
+            WebCart cart = cartMap.get(cartId);
+            
+            if(cart.CartItems == null || cart.CartItems.isEmpty()){
+                QuoteResponse errorResponse = new QuoteResponse();
+                errorResponse.success = false;
+                errorResponse.message = 'Cart is empty';
+                return errorResponse;
+            }
+            
+            Set<Id> productIdsInCart = new Set<Id>();
+            for(CartItem ct: cart.cartItems){
+                if(ct.Product2Id != null){
+                    productIdsInCart.add(ct.Product2Id);
+                }
+            }
+            
+            String productLineForOpportunity = getProductLineForOpportunity(cart.cartItems);
+            
+            Account acc = [Select CurrencyIsoCode FROM Account WHERE Id = :cart.AccountId LIMIT 1];
+            String AccountCurrencyIsoCode = acc.CurrencyIsoCode;
+            
+            if(String.isBlank(AccountCurrencyIsoCode)){
+                QuoteResponse errorResponse = new QuoteResponse();
+                errorResponse.success = false;
+                errorResponse.message = 'Account currency is not set';
+                return errorResponse;
+            }
+            
+            priceBookEntryMap = setPriceBookEntryMap(AccountCurrencyIsoCode, productIdsInCart);
+            productMap = setProductMap(productIdsInCart);
+            contactId = setContact(cart.OwnerID, cart.AccountId);
+            
+            if(priceBookId == null){
+                QuoteResponse errorResponse = new QuoteResponse();
+                errorResponse.success = false;
+                errorResponse.message = 'No pricebook found for currency: ' + AccountCurrencyIsoCode;
+                return errorResponse;
+            }
+            
+            OpportunityCheckResult checkResult = verifyExistingOpportunityAndQuote(cartId);
+            
+            if(checkResult.exists && checkResult.quoteId != null){
+                return updateExistingQuote(checkResult, cartMap);
+            } else if(checkResult.exists && checkResult.quoteId == null){
+                return createQuoteForExistingOpportunity(checkResult, cartMap);
+            } else {
+                return createNewOpportunityAndQuote(cartMap, productLineForOpportunity);
+            }
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.createOpportunitiesAndQuotesFromCartData',
+                'WebCart',
+                cartId,
+                e
+            );
+            throw new AuraHandledException('Error creating quote: ' + e.getMessage());
         }
     }
-
+    
     public static OpportunityCheckResult verifyExistingOpportunityAndQuote(String cartId){
-        System.debug('=== Checking for existing Opportunity and Quote ===');
-        System.debug('CartId: ' + cartId);
-
+        
         List<Opportunity> existingList = [
             SELECT Id, Name, ISW_Cart_Id__c,(SELECT Id, SBQQ__NetAmount__c, SBQQ__LineItemCount__c, Name FROM SBQQ__Quotes2__r  Order by lastModifiedDate desc LIMIT 1) FROM Opportunity WHERE ISW_Cart_Id__c = :cartId 
             AND StageName NOT IN ('Closed Won', 'Closed Lost')
             LIMIT 1
         ];
         
-        System.debug('Existing Opportunities Found: ' + existingList.size());
-        
         OpportunityCheckResult result = new OpportunityCheckResult();
         if(!existingList.isEmpty()){
             result.exists = true;
             result.opportunityId = existingList[0].Id;
-            System.debug('Found Opportunity: ' + existingList[0].Id + ' - ' + existingList[0].Name);
             
             if(!existingList[0].SBQQ__Quotes2__r.isEmpty()) {
                 result.quoteId = existingList[0].SBQQ__Quotes2__r[0].Id;
-                System.debug('Found existing Draft Quote: ' + result.quoteId);
-            } else {
-                System.debug('No Draft Quote found for Opportunity');
             }
-        } else {
-            System.debug('No existing Opportunity found');
         }
         
         return result;
     }
-
+    
     public static QuoteResponse createNewOpportunityAndQuote(Map<Id, WebCart> cartMap, String productLine){
-        System.debug('=== START: createNewOpportunityAndQuote ===');
+        
         QuoteResponse Response = new QuoteResponse();
-
+        List<Id> oppIds = new List<Id>();
+        Id quoteId = null;
+        
         try{
             WebCart cart = cartMap.values()[0];
-            System.debug('Creating new Opportunity for Account: ' + cart.AccountId);
-            
             List<Opportunity> oppList = new List<Opportunity>();
+            
             for(Id cartId : cartMap.keySet()){
                 Opportunity opp = new Opportunity();
                 opp.Name = ' B2B Ecomm Opportunity';
@@ -144,64 +127,65 @@ public without sharing class ISW_CreateCPQData {
                 opp.Ship_To__c = setBillTo(cart.AccountId);
                 opp.Product_Line__c = productLine;
                 opp.CurrencyIsoCode = cart.CurrencyIsoCode;
-                opp.Primary_ERP_System1__c = 'a6scX000000uAIsQAM';//-----------Change this ___________
+                opp.Primary_ERP_System1__c = getOrCreateSystemRecord(cart.AccountId);
                 oppList.add(opp);
             }
             
             if(!oppList.isEmpty()){
-                System.debug('Inserting ' + oppList.size() + ' Opportunity record(s)');
                 insert oppList;
-                System.debug('Opportunity Created - ID: ' + oppList[0].Id);
+                oppIds.add(oppList[0].Id);
             }
-
-            // Use helper method to create quote
+            
             SBQQ__Quote__c quote = createQuote(oppList[0].AccountId, oppList[0].Id, oppList[0].CurrencyIsoCode);
-
-            System.debug('Creating Quote Lines for Quote: ' + quote.Id);
+            quoteId = quote.Id;
+            
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
-            System.debug('Quote Lines Created: ' + quoteLineList.size());
-
-            // Enable tax calculation after quote lines are created
-            quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
-            update quote;
-
+            
             SBQQ__Quote__c createdQuote = [SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,
-            ApprovalStatus__c, SBQQ__ExpirationDate__c , AVA_SFCPQ__SalesTaxAmount__c
-            FROM SBQQ__Quote__c WHERE Id = :quote.Id];
-
-            System.debug('Quote Summary - Name: ' + createdQuote.Name + ', NetAmount: ' + createdQuote.SBQQ__NetAmount__c + ', LineCount: ' + createdQuote.SBQQ__LineItemCount__c);
-
+                                           ApprovalStatus__c, SBQQ__ExpirationDate__c ,Net_Amount_With_Tax__c, AVA_SFCPQ__SalesTaxAmount__c
+                                           FROM SBQQ__Quote__c WHERE Id = :quote.Id];
+            
             QuoteSummary summary = new QuoteSummary();
             summary.quoteId = createdQuote.Id;
             summary.quoteName = createdQuote.Name;
-            summary.netAmount = createdQuote.SBQQ__NetAmount__c;
-            // summary.lineItemCount = Integer.valueOf(createdQuote.SBQQ__LineItems__r[0].SBQQ__Quantity__c);
+            summary.netAmount = createdQuote.Net_Amount_With_Tax__c;
+            summary.subtotal = createdQuote.SBQQ__NetAmount__c;
             summary.status = createdQuote.ApprovalStatus__c;
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
             summary.totalTaxAmount = createdQuote.AVA_SFCPQ__SalesTaxAmount__c;
             summary.opportunityId = oppList[0].Id;
-
+            
             Response.quoteSummary = summary;
             Response.success = true;
             Response.isExistingOpportunity = false;
             Response.message = 'Quote created successfully';
             
-            System.debug('SUCCESS: Quote created successfully');
-
+            //triggerAvalaraTaxCalculation(createdQuote.Id);
+            
         }catch(Exception e){
-            System.debug('ERROR in createNewOpportunityAndQuote: ' + e.getMessage());
-            System.debug('Stack Trace: ' + e.getStackTraceString());
+            String recordIds = '';
+            if (!oppIds.isEmpty()) {
+                recordIds = String.valueOf(oppIds[0]);
+            }
+            if (quoteId != null) {
+                recordIds += (String.isNotBlank(recordIds) ? ',' : '') + quoteId;
+            }
+            
+            createErrorLog(
+                'ISW_CreateCPQData.createNewOpportunityAndQuote',
+                'Opportunity/Quote',
+                recordIds,
+                e
+            );
+            
             Response.success = false;
             Response.message = e.getMessage();
         }
-
-        System.debug('=== END: createNewOpportunityAndQuote ===');
+        
         return Response;
     }
-
+    
     public static QuoteResponse updateExistingQuote(OpportunityCheckResult checkResult, Map<Id, WebCart> cartMap){
-        System.debug('=== START: updateExistingQuote ===');
-        System.debug('QuoteId: ' + checkResult.quoteId + ', OpportunityId: ' + checkResult.opportunityId);
         
         QuoteResponse response = new QuoteResponse();
         
@@ -214,39 +198,30 @@ public without sharing class ISW_CreateCPQData {
                 WHERE SBQQ__Quote__c = :checkResult.quoteId
             ];
             
-            System.debug('Existing Quote Lines Found: ' + existingLines.size());
-            
             if(!existingLines.isEmpty()) {
-                System.debug('Deleting ' + existingLines.size() + ' existing quote line(s)');
                 delete existingLines;
-                System.debug('Quote lines deleted successfully');
             }
             
-            System.debug('Creating new quote lines from cart items');
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(checkResult.quoteId, cart.CartItems);
-            System.debug('New Quote Lines Created: ' + quoteLineList.size());
             
             SBQQ__Quote__c quoteToUpdate = new SBQQ__Quote__c(
                 Id = checkResult.quoteId,
-                SBQQ__ExpirationDate__c = Date.today().addDays(30),
-                AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true
+                SBQQ__ExpirationDate__c = Date.today().addDays(30)
             );
-            System.debug('Updating quote expiration date and enabling tax calculation');
+            
             update quoteToUpdate;
             
             SBQQ__Quote__c updatedQuote = [
-                SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, AVA_SFCPQ__SalesTaxAmount__c 
+                SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c,Net_Amount_With_Tax__c, AVA_SFCPQ__SalesTaxAmount__c 
                 FROM SBQQ__Quote__c 
                 WHERE Id = :checkResult.quoteId
             ];
             
-            System.debug('Updated Quote Summary - Name: ' + updatedQuote.Name + ', NetAmount: ' + updatedQuote.SBQQ__NetAmount__c + ', LineCount: ' + updatedQuote.SBQQ__LineItemCount__c);
-            
             QuoteSummary summary = new QuoteSummary();
             summary.quoteId = updatedQuote.Id;
             summary.quoteName = updatedQuote.Name;
-            summary.netAmount = updatedQuote.SBQQ__NetAmount__c;
-            // summary.lineItemCount = Integer.valueOf(updatedQuote.SBQQ__LineItems__r[0].SBQQ__Quantity__c);
+            summary.netAmount = updatedQuote.Net_Amount_With_Tax__c;
+            summary.subtotal = updatedQuote.SBQQ__NetAmount__c;
             summary.status = updatedQuote.ApprovalStatus__c;
             summary.expirationDate = updatedQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
@@ -257,29 +232,32 @@ public without sharing class ISW_CreateCPQData {
             response.isExistingOpportunity = true;
             response.message = 'Quote updated successfully';
             
-            System.debug('SUCCESS: Quote updated successfully');
+            //triggerAvalaraTaxCalculation(updatedQuote.Id);
             
         } catch(Exception e) {
-            System.debug('ERROR in updateExistingQuote: ' + e.getMessage());
-            System.debug('Stack Trace: ' + e.getStackTraceString());
+            String recordIds = checkResult.quoteId + ',' + checkResult.opportunityId;
+            createErrorLog(
+                'ISW_CreateCPQData.updateExistingQuote',
+                'SBQQ__Quote__c',
+                recordIds,
+                e
+            );
+            
             response.success = false;
             response.message = e.getMessage();
         }
         
-        System.debug('=== END: updateExistingQuote ===');
         return response;
     }
-
+    
     public static QuoteResponse createQuoteForExistingOpportunity(OpportunityCheckResult checkResult, Map<Id, WebCart> cartMap){
-        System.debug('=== START: createQuoteForExistingOpportunity ===');
-        System.debug('OpportunityId: ' + checkResult.opportunityId);
         
         QuoteResponse response = new QuoteResponse();
+        Id quoteId = null;
         
         try {
             WebCart cart = cartMap.values()[0];
             
-            // Query the existing opportunity to get its details
             Opportunity existingOpp = [
                 SELECT Id, AccountId, CurrencyIsoCode, Bill_To_Account__c, Product_Line__c
                 FROM Opportunity 
@@ -287,32 +265,22 @@ public without sharing class ISW_CreateCPQData {
                 LIMIT 1
             ];
             
-            System.debug('Creating new Quote for existing Opportunity - Account: ' + existingOpp.AccountId + ', Currency: ' + existingOpp.CurrencyIsoCode);
-            
-            // Use helper method to create quote
             SBQQ__Quote__c quote = createQuote(existingOpp.AccountId, existingOpp.Id, existingOpp.CurrencyIsoCode);
+            quoteId = quote.Id;
             
-            System.debug('Creating Quote Lines');
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
-            System.debug('Quote Lines Created: ' + quoteLineList.size());
-
-            // Enable tax calculation after quote lines are created
-            quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
-            update quote;
-
+            
             SBQQ__Quote__c createdQuote = [
-                SELECT Id, Name, SBQQ__NetAmount__c, AVA_SFCPQ__SalesTaxAmount__c,SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, (select SBQQ__Quantity__c, SBQQ__Number__c from SBQQ__LineItems__r)
+                SELECT Id, Name, SBQQ__NetAmount__c, AVA_SFCPQ__SalesTaxAmount__c,SBQQ__LineItemCount__c,Net_Amount_With_Tax__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, (select SBQQ__Quantity__c, SBQQ__Number__c from SBQQ__LineItems__r)
                 FROM SBQQ__Quote__c
                 WHERE Id = :quote.Id
             ];
             
-            System.debug('Quote Summary - Name: ' + createdQuote.Name + ', NetAmount: ' + createdQuote.SBQQ__NetAmount__c + ', LineCount: ' + createdQuote.SBQQ__LineItemCount__c);
-            
             QuoteSummary summary = new QuoteSummary();
             summary.quoteId = createdQuote.Id;
             summary.quoteName = createdQuote.Name;
-            summary.netAmount = createdQuote.SBQQ__NetAmount__c;
-            // summary.lineItemCount = Integer.valueOf(createdQuote.SBQQ__LineItems__r[0].SBQQ__Quantity__c);
+            summary.netAmount = createdQuote.Net_Amount_With_Tax__c;
+            summary.subtotal = createdQuote.SBQQ__NetAmount__c;
             summary.status = createdQuote.ApprovalStatus__c;
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
@@ -323,35 +291,40 @@ public without sharing class ISW_CreateCPQData {
             response.isExistingOpportunity = true;
             response.message = 'Quote created for existing opportunity';
             
-            System.debug('SUCCESS: Quote created for existing opportunity');
+           // triggerAvalaraTaxCalculation(createdQuote.Id);
             
         } catch(Exception e) {
-            System.debug('ERROR in createQuoteForExistingOpportunity: ' + e.getMessage());
-            System.debug('Stack Trace: ' + e.getStackTraceString());
+            String recordIds = String.valueOf(checkResult.opportunityId);
+            if (quoteId != null) {
+                recordIds += ',' + quoteId;
+            }
+            
+            createErrorLog(
+                'ISW_CreateCPQData.createQuoteForExistingOpportunity',
+                'Opportunity/Quote',
+                recordIds,
+                e
+            );
+            
             response.success = false;
             response.message = e.getMessage();
         } 
         
-        System.debug('=== END: createQuoteForExistingOpportunity ===');
         return response;
     }
-
-    // NEW HELPER METHOD - Reusable quote creation
+    
     private static SBQQ__Quote__c createQuote(Id accountId, Id opportunityId, String currencyCode) {
-        System.debug('=== Creating Quote ===');
-        System.debug('AccountId: ' + accountId + ', OpportunityId: ' + opportunityId + ', Currency: ' + currencyCode);
         
         Account acc = getAccountDetails(accountId);
-    
+        
         SBQQ__Quote__c quote = new SBQQ__Quote__c();
         quote.SBQQ__Account__c = accountId;
         quote.Bill_To_Account__c = accountId;
         quote.Bill_To_Address__c = acc.Primary_Bill_To__c;
         quote.Ship_To_Address__c = acc.Primary_Ship_To__c;
+        
         if (!acc.Contacts.isEmpty()) {
             quote.SBQQ__PrimaryContact__c = acc.Contacts[0].Id;
-        } else {
-            System.debug('WARNING: No primary contact found for account ' + accountId);
         }
         
         quote.SBQQ__Opportunity2__c = opportunityId;
@@ -363,23 +336,18 @@ public without sharing class ISW_CreateCPQData {
         quote.SBQQ__priceBookId__c = priceBookId;
         quote.CurrencyIsoCode = currencyCode;
         quote.SBQQ__StartDate__c = System.Today();
-        quote.SBQQ__EndDate__c = System.Today().addDays(30);
-        // quote.AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true;
-
+        quote.SBQQ__SubscriptionTerm__c = 12;
+        
         insert quote;
-        System.debug('Quote Created - ID: ' + quote.Id);
         return quote;
     }
-
+    
     private static List<SBQQ__QuoteLine__c> createQuoteLinesFromCart(Id quoteId, List<CartItem> cartItems) {
-        System.debug('=== Creating Quote Lines ===');
-        System.debug('QuoteId: ' + quoteId + ', Cart Items: ' + cartItems.size());
         
         List<SBQQ__QuoteLine__c> quoteLineList = new List<SBQQ__QuoteLine__c>();
         
         for(CartItem cartItem : cartItems) {
             String key = priceBookId + '-' + cartItem.Product2Id;
-            System.debug('Processing CartItem - ProductId: ' + cartItem.Product2Id + ', Quantity: ' + cartItem.Quantity + ', SalesPrice: ' + cartItem.SalesPrice);
             
             SBQQ__QuoteLine__c quoteLine = new SBQQ__QuoteLine__c();
             quoteLine.SBQQ__Quote__c = quoteId;
@@ -388,55 +356,55 @@ public without sharing class ISW_CreateCPQData {
             quoteLine.SBQQ__ListPrice__c = cartItem.UnitAdjustedPrice;
             quoteLine.SBQQ__NetPrice__c = cartItem.SalesPrice;
             quoteLine.CurrencyIsoCode = cartItem.CurrencyIsoCode;
-            
-            quoteLine.SBQQ__PricingMethod__c = cartItem.Product2.SBQQ__PricingMethod__c != null ? cartItem.Product2.SBQQ__PricingMethod__c : 'List';
             quoteLine.SBQQ__PricebookEntryId__c = priceBookEntryMap.get(key)?.Id;
-            // quoteLine.SBQQ__ChargeType__c = 'One-Time'; //---- Product field - SBQQ__ChargeType__c ----
-            quoteLine.SBQQ__ChargeType__c = productMap.get(cartItem.Product2Id).SBQQ__ChargeType__c;
-            quoteLine.SR_Effective_Start_Date__c = System.Today();
-            quoteLine.SR_Effective_End_Date__c = System.Today().addDays(30);
-            
-            if(priceBookEntryMap.get(key) == null) {
-                System.debug('WARNING: No PricebookEntry found for key: ' + key);
-            }
+            quoteLine.SBQQ__StartDate__c = System.Today();
             
             Product2 product = productMap.get(cartItem.Product2Id);
             if(product != null && cartItem.Product2Id != null && cartItem.product2.SBQQ__SubscriptionType__c != null && cartItem.product2.SBQQ__SubscriptionPricing__c != null) {
-                System.debug('Adding subscription fields for Product: ' + cartItem.Product2Id);
                 quoteLine.SBQQ__DefaultSubscriptionTerm__c = product.SBQQ__SubscriptionTerm__c != null ? product.SBQQ__SubscriptionTerm__c : 12;
-                quoteLine.SBQQ__SubscriptionBase__c = product.SBQQ__SubscriptionBase__c;
+                quoteLine.SBQQ__SubscriptionTerm__c = product.SBQQ__SubscriptionTerm__c;
                 quoteLine.SBQQ__SubscriptionPricing__c = product.SBQQ__SubscriptionPricing__c;
                 quoteLine.SBQQ__SubscriptionType__c = product.SBQQ__SubscriptionType__c;
                 quoteLine.SBQQ__ProductSubscriptionType__c = product.SBQQ__SubscriptionType__c;
-            } else {
-                System.debug('Product is not a subscription product: ' + cartItem.Product2Id);
+                quoteline.SBQQ__ChargeType__c = product.SBQQ__ChargeType__c;
+                quoteline.SBQQ__BillingType__c = product.SBQQ__BillingType__c;
+                quoteline.SBQQ__BillingFrequency__c = product.SBQQ__BillingFrequency__c;
+                quoteline.SBQQ__Taxable__c = product.SBQQ__Taxable__c;
+                quoteline.SBQQ__TaxCode__c = product.SBQQ__TaxCode__c;
+                quoteline.Business_Category__c = product.Business_Category__c;
+                quoteline.SBQQ__SubscriptionBase__c = product.SBQQ__SubscriptionBase__c;
+                quoteline.Family__c = product.Family;
+                quoteline.ProductLine__c = product.ProductLine__c;
+                quoteline.ProductType__c = product.ProductType__c;
+                quoteline.LicenseType__c = product.LicenseType__c;
+                quoteLine.Family__c = product.Family__c;
+                quoteLine.Product_Category__c = product.Product_Category__c;
+                quoteline.SBQQ__SubscriptionPercent__c = product.SBQQ__SubscriptionPercent__c;
+                quoteline.SBQQ__SubscriptionCategory__c = product.SBQQ__SubscriptionCategory__c;
+                quoteline.SBQQ__DiscountSchedule__c = product.SBQQ__DiscountSchedule__c;
+                quoteline.SBQQ__TermDiscountSchedule__c = product.SBQQ__TermDiscountSchedule__c;
+                quoteline.SBQQ__PricingMethod__c = product.SBQQ__PricingMethod__c;
+                quoteLine.SBQQ__EndDate__c = system.Today().addMonths(Integer.valueOf(product.SBQQ__SubscriptionTerm__c)).addDays(-1);
             }
             
             quoteLineList.add(quoteLine);
         }
         
         if(!quoteLineList.isEmpty()) {
-            System.debug('Inserting ' + quoteLineList.size() + ' quote line(s)');
             insert quoteLineList;
-            System.debug('Quote lines inserted successfully');
         }
         
         return quoteLineList;
     }
-
+    
     public static Map<String, PricebookEntry> setPriceBookEntryMap(String CurrencyIsoCode, Set<Id> productIdsInCart){
-        System.debug('=== Setting PriceBook Entry Map ===');
-        System.debug('CurrencyIsoCode: ' + CurrencyIsoCode + ', Product Count: ' + productIdsInCart.size());
         
         if(String.isBlank(CurrencyIsoCode)){
-            System.debug('ERROR: Missing CurrencyIsoCode. Returning empty map.');
             return new Map<String, PricebookEntry>();
         }
-
+        
         Map<String, PricebookEntry> localPriceBookEntryMap = new Map<String, PricebookEntry>();
         List<PricebookEntry> pbeList = [Select Id, Pricebook2Id, Product2Id, CurrencyIsoCode from PricebookEntry where CurrencyIsoCode =: CurrencyIsoCode AND Product2Id IN :productIdsInCart];
-        
-        System.debug('PricebookEntries Found: ' + pbeList.size());
         
         if(!pbeList.isEmpty()){
             for(PricebookEntry pbEntry: pbeList){
@@ -445,26 +413,24 @@ public without sharing class ISW_CreateCPQData {
                     localPriceBookEntryMap.put(pbEntry.Pricebook2Id + '-' + pbEntry.Product2Id, pbEntry);
                 }
             }
-            System.debug('PriceBookId set to: ' + priceBookId);
-        } else {
-            System.debug('WARNING: No PricebookEntries found for the given criteria');
         }
         
         return localPriceBookEntryMap;
     }
-
+    
     public static Map<Id, Product2> setProductMap(Set<Id> productIdsInCart){
-        System.debug('=== Setting Product Map ===');
-        System.debug('Product IDs Count: ' + productIdsInCart.size());
         
-        Map<Id, Product2> localProductMap = new Map<Id, Product2>([Select Id, Name, SBQQ__SubscriptionPricing__c, SBQQ__SubscriptionType__c, SBQQ__SubscriptionTerm__c, SBQQ__ChargeType__c, SBQQ__SubscriptionBase__c from Product2 where SBQQ__SubscriptionPricing__c != null and SBQQ__SubscriptionType__c != null AND Id IN : productIdsInCart]);
-        
-        System.debug('Subscription Products Found: ' + localProductMap.size());
+        Map<Id, Product2> localProductMap = new Map<Id, Product2>([Select Id, Name,ProductCode,Business_Category__c,StockKeepingUnit,Product_Category__c,Business_Line__c,
+                                                                   SBQQ__SubscriptionPricing__c, SBQQ__SubscriptionType__c, SBQQ__SubscriptionTerm__c, SBQQ__SubscriptionBase__c,Family__c,Family,ProductLine__c,ProductType__c,LicenseType__c,
+                                                                   MaintenanceType__c,SBQQ__PricingMethod__c,SBQQ__CostSchedule__c,SBQQ__SubscriptionPercent__c,SBQQ__SubscriptionCategory__c,SBQQ__IncludeInMaintenance__c,
+                                                                   SBQQ__ExcludeFromMaintenance__c,SBQQ__DiscountSchedule__c,SBQQ__TermDiscountSchedule__c,SBQQ__AssetConversion__c,SBQQ__ChargeType__c,SBQQ__BillingType__c,SBQQ__BillingFrequency__c,
+                                                                   blng__BillingRule__c,blng__RevenueRecognitionRule__c,blng__TaxRule__c,SBQQ__Taxable__c,SBQQ__TaxCode__c  
+                                                                   FROM Product2 
+                                                                   WHERE Id IN : productIdsInCart]); 
         return localProductMap;
     }
-
+    
     public static String getProductLineForOpportunity(List<CartItem> cartItems){
-        System.debug('=== Determining Product Line for Opportunity ===');
         
         Map<String, Integer> productLineCount = new Map<String, Integer>();
         for(CartItem ct: cartItems){
@@ -477,9 +443,7 @@ public without sharing class ISW_CreateCPQData {
                 }
             }
         }
-
-        System.debug('Product Line Distribution: ' + productLineCount);
-
+        
         String maxProductLine = '';
         Integer maxCount = 0;
         for(String val: productLineCount.keySet()){
@@ -488,16 +452,10 @@ public without sharing class ISW_CreateCPQData {
                 maxCount = productLineCount.get(val);
             }
         }
-        
-        System.debug('Selected Product Line: ' + maxProductLine + ' (Count: ' + maxCount + ')');
         return maxProductLine;
     }
-
-
-    public static Account getAccountDetails(Id accountId){
-        System.debug('=== Getting Account Details ===');
-        System.debug('Account ID: ' + accountId);
     
+    public static Account getAccountDetails(Id accountId){
         return [
             SELECT Id, Primary_Bill_To__c, Primary_Ship_To__c,(SELECT Id FROM Contacts LIMIT 1) 
             FROM Account 
@@ -505,64 +463,384 @@ public without sharing class ISW_CreateCPQData {
             LIMIT 1
         ];
     }
-
-    public static Id setContact(Id ownerId, Id accountId){
-        System.debug('=== Getting Contact Details ===');
-        System.debug('ownerId: ' + ownerId);
-
-        Id primaryContactId = null;
     
-        // If account has invoice delivery Contact OR return User's parent contact-
+    public static Id setContact(Id ownerId, Id accountId){
+        
+        Id primaryContactId = null;
+        
         try {
-
             List<Contact> conList = [SELECT Id, AccountId FROM Contact WHERE AccountId = :accountId AND Invoice_Delivery__c = true LIMIT 1];
             if (!conList.isEmpty()) {
                 primaryContactId = conList[0].Id;
-                System.debug('Found ContactId: ' + primaryContactId);
                 return primaryContactId;
             }
             else{
                 List<User> users = [SELECT Id, ContactId FROM User WHERE Id = :ownerId LIMIT 1];
-            
+                
                 if (!users.isEmpty() && users[0].ContactId != null) {
-                    System.debug('Found ContactId: ' + users[0].ContactId);
                     primaryContactId = users[0].ContactId;
                     return primaryContactId;
                 } else {
-                    System.debug('WARNING: No ContactId found for User: ' + ownerId);
                     return null;
                 }
             }
         } catch (Exception e) {
-            System.debug('ERROR getting contact for user: ' + e.getMessage());
+            createErrorLog(
+                'ISW_CreateCPQData.setContact',
+                'Contact',
+                String.valueOf(ownerId) + ',' + String.valueOf(accountId),
+                e
+            );
             return null;
         }
     }
-
-    public static Id setBillTo(Id accountId){
-        System.debug('=== Getting Bill To Details ===');
-        System.debug('Account ID: ' + accountId);
     
-        List<Bill_To_Ship_To__c> BillList = [Select Id from Bill_To_Ship_To__c where account__c =: accountId];
-        if(!BillList.isEmpty()){
-            return BillList[0].Id;
-        }
-        else{
-            return null;
-        }
-    }
-
     @AuraEnabled
     public static String getCartStatus(Id cartId) {
         try {
             WebCart cart = [SELECT Status FROM WebCart WHERE Id = :cartId LIMIT 1];
             return cart.Status;
         } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.getCartStatus',
+                'WebCart',
+                String.valueOf(cartId),
+                e
+            );
             throw new AuraHandledException('Error: ' + e.getMessage());
         }
     }
+    
+    @AuraEnabled(cacheable=false)
+    public static Bill_To_Ship_To__c getBillToShipTo(String accountId) {
+        try {
+            if (String.isBlank(accountId)) {
+                throw new AuraHandledException('Account Id is required');
+            }
+            
+            List<Bill_To_Ship_To__c> primaryRecords = [
+                SELECT Id, Attention_To__c, Country_Picklist__c, Country__c,
+                Street_1__c, Street_2__c, City__c, State__c, 
+                Zip_Postal_Code__c, Primary_Bill_To__c, Primary_Ship_To__c,
+                Account__c, Account_Name__c
+                FROM Bill_To_Ship_To__c 
+                WHERE Account__c = :accountId 
+                AND (Primary_Bill_To__c = true OR Primary_Ship_To__c = true)
+                ORDER BY LastModifiedDate DESC
+                LIMIT 1
+            ];
+            
+            if (!primaryRecords.isEmpty()) {
+                return primaryRecords[0];
+            }
+            
+            List<Bill_To_Ship_To__c> anyRecords = [
+                SELECT Id, Attention_To__c, Country_Picklist__c, Country__c,
+                Street_1__c, Street_2__c, City__c, State__c, 
+                Zip_Postal_Code__c, Primary_Bill_To__c, Primary_Ship_To__c,
+                Account__c, Account_Name__c
+                FROM Bill_To_Ship_To__c 
+                WHERE Account__c = :accountId
+                ORDER BY LastModifiedDate DESC
+                LIMIT 1
+            ];
+            
+            if (!anyRecords.isEmpty()) {
+                return anyRecords[0];
+            }
+            
+            return null;
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.getBillToShipTo',
+                'Bill_To_Ship_To__c',
+                accountId,
+                e
+            );
+            throw new AuraHandledException('Error fetching Bill To Ship To: ' + e.getMessage());
+        }
+    }
+    
+    @AuraEnabled
+    public static Bill_To_Ship_To__c saveBillToShipTo(String billToShipToData) {
+        String accountId = null;
+        Id recordId = null;
+        
+        try {
+            if (String.isBlank(billToShipToData)) {
+                throw new AuraHandledException('Bill To Ship To data is required');
+            }
+            
+            Map<String, Object> dataMap = (Map<String, Object>) JSON.deserializeUntyped(billToShipToData);
+            
+            accountId = (String) dataMap.get('Account__c');
+            
+            Integer existingCount = [
+                SELECT COUNT() 
+                FROM Bill_To_Ship_To__c 
+                WHERE Account__c = :accountId
+            ];
+            
+            Boolean markAsPrimary = (existingCount == 0);
+            
+            Bill_To_Ship_To__c record = new Bill_To_Ship_To__c();
+            
+            record.Account__c = accountId;
+            record.Attention_To__c = (String) dataMap.get('Attention_To__c');
+            record.Country_Picklist__c = (String) dataMap.get('Country_Picklist__c');
+            record.Country__c = (String) dataMap.get('Country__c');
+            record.Street_1__c = (String) dataMap.get('Street_1__c');
+            record.Street_2__c = (String) dataMap.get('Street_2__c');
+            record.City__c = (String) dataMap.get('City__c');
+            record.State__c = (String) dataMap.get('State__c');
+            record.Zip_Postal_Code__c = (String) dataMap.get('Zip_Postal_Code__c');
+            
+            record.Primary_Bill_To__c = markAsPrimary;
+            record.Primary_Ship_To__c = markAsPrimary;
+            
+            if (String.isBlank(record.Account__c)) {
+                throw new AuraHandledException('Account is required');
+            }
+            if (String.isBlank(record.Street_1__c)) {
+                throw new AuraHandledException('Street address is required');
+            }
+            if (String.isBlank(record.City__c)) {
+                throw new AuraHandledException('City is required');
+            }
+            if (String.isBlank(record.State__c)) {
+                throw new AuraHandledException('State is required');
+            }
+            if (String.isBlank(record.Zip_Postal_Code__c)) {
+                throw new AuraHandledException('Zip/Postal code is required');
+            }
+            
+            insert record;
+            recordId = record.Id;
+            
+            if (markAsPrimary) {
+                try {
+                    Account acc = [SELECT Id FROM Account WHERE Id = :record.Account__c LIMIT 1];
+                    acc.Primary_Bill_To__c = record.Id;
+                    acc.Primary_Ship_To__c = record.Id;
+                    update acc;
+                } catch (Exception accException) {
+                    createErrorLog(
+                        'ISW_CreateCPQData.saveBillToShipTo - Account Update',
+                        'Account',
+                        record.Account__c,
+                        accException
+                    );
+                }
+            }
+            
+            return record;
+            
+        } catch (DmlException e) {
+            createErrorLog(
+                'ISW_CreateCPQData.saveBillToShipTo',
+                'Bill_To_Ship_To__c',
+                accountId != null ? accountId + (recordId != null ? ',' + recordId : '') : '',
+                e
+            );
+            throw new AuraHandledException('Error saving address: ' + e.getDmlMessage(0));
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.saveBillToShipTo',
+                'Bill_To_Ship_To__c',
+                accountId != null ? accountId + (recordId != null ? ',' + recordId : '') : '',
+                e
+            );
+            throw new AuraHandledException('Error saving Bill To Ship To: ' + e.getMessage());
+        }
+    }
+    
+    public static Id setBillTo(Id accountId){
+        try {
+            if (accountId == null) {
+                return null;
+            }
+            
+            List<Bill_To_Ship_To__c> primaryList = [
+                SELECT Id 
+                FROM Bill_To_Ship_To__c 
+                WHERE Account__c = :accountId 
+                AND Primary_Bill_To__c = true
+                ORDER BY LastModifiedDate DESC
+                LIMIT 1
+            ];
+            
+            if (!primaryList.isEmpty()) {
+                return primaryList[0].Id;
+            }
+            
+            List<Bill_To_Ship_To__c> anyList = [
+                SELECT Id 
+                FROM Bill_To_Ship_To__c 
+                WHERE Account__c = :accountId 
+                ORDER BY LastModifiedDate DESC
+                LIMIT 1
+            ];
+            
+            if (!anyList.isEmpty()) {
+                return anyList[0].Id;
+            }
+            
+            return null;
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.setBillTo',
+                'Bill_To_Ship_To__c',
+                String.valueOf(accountId),
+                e
+            );
+            return null;
+        }
+    }
 
-
+    /**
+     * @description Get or create a System__c record for the account
+     * Returns existing primary system or creates a new "Other ERP" system
+     * @param accountId The Account Id
+     * @return System__c record Id or null if error
+     */
+    private static Id getOrCreateSystemRecord(Id accountId) {
+        if (accountId == null) {
+            return null;
+        }
+        
+        try {
+            // Step 1: Check for existing primary System record
+            List<System__c> existingSystems = [
+                SELECT Id
+                FROM System__c
+                WHERE Account__c = :accountId
+                AND Primary__c = true
+                LIMIT 1
+            ];
+            
+            if (!existingSystems.isEmpty()) {
+                return existingSystems[0].Id;
+            }
+            
+            // Step 2: Query System_Master__c for "Other ERP"
+            List<Systems_Master__c> masterSystems = [
+                SELECT Id 
+                FROM Systems_Master__c 
+                WHERE Name = 'Other ERP' 
+                LIMIT 1
+            ];
+            
+            if (masterSystems.isEmpty()) {
+                System.debug('⚠️ No System_Master__c record found for "Other ERP"');
+                return null;
+            }
+            
+            Id masterSystemId = masterSystems[0].Id;
+            
+            // Step 3: Create new System record
+            System__c newSystem = new System__c();
+            newSystem.Name = 'Other ERP';
+            newSystem.Account__c = accountId;
+            newSystem.Systems_Master__c = masterSystemId;
+            newSystem.Primary__c = true;
+            newSystem.Date_Verified__c = System.today();
+            
+            insert newSystem;
+            
+            return newSystem.Id;
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.getOrCreateSystemRecord',
+                'System__c',
+                String.valueOf(accountId),
+                e
+            );
+            return null;
+        }
+    }
+    
+    @AuraEnabled(cacheable=true)
+    public static List<Map<String,String>> getCountryPicklist() {
+        List<Map<String,String>> options = new List<Map<String,String>>();
+        Schema.DescribeFieldResult dfr = Bill_To_Ship_To__c.Country_Picklist__c.getDescribe();
+        for (Schema.PicklistEntry e : dfr.getPicklistValues()) {
+            options.add(new Map<String,String>{ 'label' => e.getLabel(), 'value' => e.getValue() });
+        }
+        return options;
+    }
+    
+    @future
+    public static void triggerAvalaraTaxCalculation(Id quoteId) {
+        
+        try {
+            if (quoteId == null){
+                return;
+            } 
+            
+            SBQQ__Quote__c quoteToUpdate = new SBQQ__Quote__c(
+                Id = quoteId,
+                AVA_SFCPQ__Quote_AutomateTaxCalculation__c = true
+            );
+            update quoteToUpdate;
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.triggerAvalaraTaxCalculation',
+                'SBQQ__Quote__c',
+                String.valueOf(quoteId),
+                e
+            );
+        }
+    }
+    
+    /**
+     * @description Creates an error log record in Apex_Job_Error__c
+     * @param jobName The name of the method/job where error occurred
+     * @param objectName The Salesforce object being processed
+     * @param recordIds Comma-separated string of record IDs that failed
+     * @param ex The exception that was caught
+     */
+    private static void createErrorLog(String jobName, String objectName, String recordIds, Exception ex) {
+        try {
+            String errorMessage = 'An exception was caught @ ' + System.now().format('yyyy-MM-dd HH:mm:ss') + '\n';
+            errorMessage += 'Below is the exception information:\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Message:\n' + ex.getMessage() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Cause:\n' + (ex.getCause() != null ? String.valueOf(ex.getCause()) : 'null') + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Type:\n' + ex.getTypeName() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Line:\n' + ex.getLineNumber() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Stack Trace:\n' + ex.getStackTraceString() + '\n';
+            errorMessage += '--------------------------------------------------------------------------';
+            
+            String errorSnippet = ex.getMessage();
+            if (errorSnippet != null && errorSnippet.length() > 255) {
+                errorSnippet = errorSnippet.substring(0, 252) + '...';
+            }
+            
+            Apex_Job_Error__c errorLog = new Apex_Job_Error__c();
+            errorLog.Job_Name__c = jobName;
+            errorLog.Object_Name__c = objectName;
+            errorLog.Error_Message__c = errorMessage;
+            errorLog.Error_Snippet__c = errorSnippet;
+            errorLog.Ids_With_Errors__c = recordIds;
+            errorLog.Additional_Ids__c = recordIds;
+            
+            insert errorLog;
+            
+            System.debug('✅ Error log created: ' + errorLog.Id);
+            
+        } catch (Exception logException) {
+            System.debug('❌ Failed to create error log: ' + logException.getMessage());
+        }
+    }
+    
     public class QuoteResponse{
         @AuraEnabled
         public Boolean success { get; set; }
@@ -573,7 +851,7 @@ public without sharing class ISW_CreateCPQData {
         @AuraEnabled
         public Boolean isExistingOpportunity { get; set; }
     }
-
+    
     public class QuoteSummary {
         @AuraEnabled
         public Id quoteId { get; set; }
@@ -581,6 +859,8 @@ public without sharing class ISW_CreateCPQData {
         public String quoteName { get; set; }
         @AuraEnabled
         public Decimal netAmount { get; set; }
+        @AuraEnabled
+        public Decimal subtotal { get; set; }
         @AuraEnabled
         public Integer lineItemCount { get; set; }
         @AuraEnabled
@@ -591,14 +871,13 @@ public without sharing class ISW_CreateCPQData {
         public Id opportunityId { get; set; }
         @AuraEnabled
         public Decimal totalTaxAmount { get; set; }     
-        
     }
-
+    
     public class OpportunityCheckResult {
         public Boolean exists { get; set; }
         public Id opportunityId { get; set; }
         public Id quoteId { get; set; }
-
+        
         public OpportunityCheckResult(){
             this.exists = false;
         }

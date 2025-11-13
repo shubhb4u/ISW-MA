@@ -2,119 +2,204 @@
   @description       : 
   @author            : ChangeMeIn@UserSettingsUnder.SFDoc
   @group             : 
-  @last modified on  : 11-06-2025
+  @last modified on  : 11-07-2025
   @last modified by  : ChangeMeIn@UserSettingsUnder.SFDoc
 -->
 <template>
     <div class="quote-summary-container">
-            <!-- Loading State (Initial Quote Creation) -->
-            <template if:true={isLoading}>
-                <div class="fullscreen-overlay">
-                    <div class="overlay-content">
-                        <!-- Modern Animated Loader -->
-                        <div class="loader-container">
-                            <div class="loading-ring"></div>
-                            <div class="loading-ring"></div>
-                            <div class="loading-ring"></div>
-                            <div class="payment-icon">🛍️</div>
-                        </div>
-        
-                        <div class="warning-box">
-                            <span class="warning-icon">❄️</span>
-                            <span class="warning-text">Processing your order please wait...</span>
-                        </div>
+        <!-- Loading State (Initial Quote Creation) -->
+        <template if:true={isLoading}>
+            <div class="fullscreen-overlay">
+                <div class="overlay-content">
+                    <!-- Modern Animated Loader -->
+                    <div class="loader-container">
+                        <div class="loading-ring"></div>
+                        <div class="loading-ring"></div>
+                        <div class="loading-ring"></div>
+                        <div class="payment-icon">🛍️</div>
+                    </div>
+
+                    <div class="warning-box">
+                        <span class="warning-icon">❄️</span>
+                        <span class="warning-text">Processing your order please wait...</span>
                     </div>
                 </div>
-            </template>
+            </div>
+        </template>
 
-            <!-- Error State -->
-            <template if:true={errorMessage}>
-                <div class="error-container">
-                    <lightning-icon icon-name="utility:error" size="small" variant="error"></lightning-icon>
-                    <p class="error-text">{errorMessage}</p>
-                </div>
-            </template>
+        <!-- Error State -->
+        <template if:true={errorMessage}>
+            <div class="error-container">
+                <lightning-icon icon-name="utility:error" size="small" variant="error"></lightning-icon>
+                <p class="error-text">{errorMessage}</p>
+            </div>
+        </template>
 
-            <!-- Processing Payment (Creating Stripe Session) -->
-            <template if:true={isProcessing}>
-                <div class="fullscreen-overlay">
-                    <div class="overlay-content">
-                        <!-- Modern Animated Loader -->
-                        <div class="loader-container">
-                            <div class="loading-ring"></div>
-                            <div class="loading-ring"></div>
-                            <div class="loading-ring"></div>
-                            <div class="payment-icon">🛒</div>
-                        </div>
-                        <div>
-                            <span>Redirecting...</span>
-                        </div>
+        <!-- Processing Payment (Creating Stripe Session) -->
+        <template if:true={isProcessing}>
+            <div class="fullscreen-overlay">
+                <div class="overlay-content">
+                    <!-- Modern Animated Loader -->
+                    <div class="loader-container">
+                        <div class="loading-ring"></div>
+                        <div class="loading-ring"></div>
+                        <div class="loading-ring"></div>
+                        <div class="payment-icon">🛒</div>
+                    </div>
+                    <div>
+                        <span>Redirecting...</span>
                     </div>
                 </div>
-            </template>
+            </div>
+        </template>
 
-            <!-- Quote Summary (Default State) -->
-            <template if:true={hasQuote}>
-                <template if:false={isProcessing}>
-                    <template if:false={showWaitingForPayment}>
-                        <div class="summary-content">
-                            <!-- Header -->
-                            <div class="summary-header">
-                                <h2 class="summary-title">Cart Summary</h2>
+        <!-- ✅ Address Form (Always shown initially, can be pre-filled) -->
+        <template if:true={showAddressForm}>
+            <div class="address-form-container">
+                <div class="form-header">
+                    <h2 class="form-title">Billing Address</h2>
+                </div>
+
+                <div class="form-body">
+                    <!-- First Name & Last Name -->
+                    <div class="form-row">
+                        <div class="form-field half-width">
+                            <label class="field-label required">First Name</label>
+                            <input type="text" class="field-input" value={formData.firstName}
+                                onchange={handleFirstNameChange} required placeholder="Enter first name">
+                        </div>
+                        <div class="form-field half-width">
+                            <label class="field-label required">Last Name</label>
+                            <input type="text" class="field-input" value={formData.lastName}
+                                onchange={handleLastNameChange} required placeholder="Enter last name">
+                        </div>
+                    </div>
+
+                    <!-- ✅ Country - Lightning Combobox (Picklist) -->
+                    <div class="form-row">
+                        <div class="form-field full-width">
+                            <lightning-combobox name="country" label="Country" value={formData.Country_Picklist__c}
+                                placeholder="Select Country" options={countryOptions} onchange={handleCountryChange}
+                                required variant="label-stacked">
+                            </lightning-combobox>
+                        </div>
+                    </div>
+
+                    <!-- Address 1 -->
+                    <div class="form-row">
+                        <div class="form-field full-width">
+                            <label class="field-label required">Address 1</label>
+                            <input type="text" class="field-input" value={formData.Street_1__c}
+                                onchange={handleStreet1Change} required placeholder="Street address, P.O. box">
+                        </div>
+                    </div>
+
+                    <!-- Address 2 -->
+                    <div class="form-row">
+                        <div class="form-field full-width">
+                            <label class="field-label">Address 2</label>
+                            <input type="text" class="field-input" value={formData.Street_2__c}
+                                onchange={handleStreet2Change}
+                                placeholder="Apartment, suite, unit, building, floor, etc.">
+                        </div>
+                    </div>
+
+                    <!-- City & State -->
+                    <div class="form-row">
+                        <div class="form-field half-width">
+                            <label class="field-label required">City</label>
+                            <input type="text" class="field-input" value={formData.City__c} onchange={handleCityChange}
+                                required placeholder="Enter city">
+                        </div>
+                        <!-- ✅ State - Text Input (NOT Picklist) -->
+                        <div class="form-field half-width">
+                            <label class="field-label required">State/Province</label>
+                            <input type="text" class="field-input" value={formData.State__c}
+                                onchange={handleStateChange} required placeholder="Enter state or province">
+                        </div>
+                    </div>
+
+                    <!-- Zip/Postal Code -->
+                    <div class="form-row">
+                        <div class="form-field full-width">
+                            <label class="field-label required">Zip/Postal Code</label>
+                            <input type="text" class="field-input" value={formData.Zip_Postal_Code__c}
+                                onchange={handleZipChange} required placeholder="Enter zip/postal code">
+                        </div>
+                    </div>
+
+                    <!-- Next Button -->
+                    <div class="button-container">
+                        <button onclick={handleFormSubmit} disabled={isSavingAddress} class="checkout-button">
+                            {addressButtonLabel}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </template>
+
+        <!-- Quote Summary (Default State) -->
+        <template if:true={hasQuote}>
+            <template if:false={isProcessing}>
+                <template if:false={showWaitingForPayment}>
+                    <div class="summary-content">
+                        <!-- Header -->
+                        <div class="summary-header">
+                            <h2 class="summary-title">Cart Summary</h2>
+                        </div>
+
+                        <!-- Quote Details -->
+                        <div class="summary-body">
+                            <div class="summary-row">
+                                <span class="label">Quote</span>
+                                <span class="value">{quoteName}</span>
                             </div>
 
-                            <!-- Quote Details -->
-                            <div class="summary-body">
-                                <div class="summary-row">
-                                    <span class="label">Quote</span>
-                                    <span class="value">{quoteName}</span>
-                                </div>
-
-                                <div class="summary-row">
-                                    <span class="label">Items</span>
-                                    <span class="value">1</span>
-                                </div>
-
-                                <div class="summary-row">
-                                    <span class="label">Tax</span>
-                                    <span class="value">{CurrencyIsoCode} {taxAmount}</span>
-                                </div>
-
-                                <div class="summary-row">
-                                    <span class="label">Subtotal</span>
-                                    <span class="value">{CurrencyIsoCode} {subtotal}</span>
-                                </div>
-
-                                <div class="divider"></div>
-
-                                <!-- Total -->
-                                <div class="summary-row total-row">
-                                    <span class="label-total">Total</span>
-                                    <span class="value-total">{CurrencyIsoCode} {netAmount}</span>
-                                </div>
+                            <div class="summary-row">
+                                <span class="label">Items</span>
+                                <span class="value">1</span>
                             </div>
 
-                            <!-- Free Trial Message -->
-                            <template if:true={isFreeTrialOrder}>
-                                <div class="free-trial-message">
-                                    <lightning-icon icon-name="utility:info" size="x-small"></lightning-icon>
-                                    <span>No charges applicable. Validate card to start free trial</span>
-                                </div>
-                            </template>
+                            <div class="summary-row">
+                                <span class="label">Tax</span>
+                                <span class="value">{CurrencyIsoCode} {taxAmount}</span>
+                            </div>
 
-                            <!-- Checkout Button -->
-                            <div class="button-container">
-                                <button onclick={handleCheckout} disabled={isCheckoutDisabled} class="checkout-button">
-                                    {buttonLabel}
-                                </button>
+                            <div class="summary-row">
+                                <span class="label">Subtotal</span>
+                                <span class="value">{CurrencyIsoCode} {subtotal}</span>
+                            </div>
+
+                            <div class="divider"></div>
+
+                            <!-- Total -->
+                            <div class="summary-row total-row">
+                                <span class="label-total">Total</span>
+                                <span class="value-total">{CurrencyIsoCode} {netAmount}</span>
                             </div>
                         </div>
-                    </template>
+
+                        <!-- Free Trial Message -->
+                        <template if:true={isFreeTrialOrder}>
+                            <div class="free-trial-message">
+                                <lightning-icon icon-name="utility:info" size="x-small"></lightning-icon>
+                                <span>No charges applicable. Validate card to start free trial</span>
+                            </div>
+                        </template>
+
+                        <!-- Checkout Button -->
+                        <div class="button-container">
+                            <button onclick={handleCheckout} disabled={isCheckoutDisabled} class="checkout-button">
+                                {buttonLabel}
+                            </button>
+                        </div>
+                    </div>
                 </template>
             </template>
+        </template>
     </div>
 
-    <!-- ✅ UPDATED FULL-SCREEN OVERLAY - Waiting for Payment with Modern Loader -->
+    <!-- ✅ FULL-SCREEN OVERLAY - Waiting for Payment with Modern Loader -->
     <template if:true={showWaitingForPayment}>
         <div class="fullscreen-overlay">
             <div class="overlay-content">
@@ -129,7 +214,7 @@
                 <h2 class="overlay-title">Payment Window Opened</h2>
                 <p class="overlay-text">Please complete your payment in the new tab.</p>
                 <p class="overlay-text">This page will automatically redirect when payment is confirmed.</p>
-                
+
                 <div class="warning-box">
                     <span class="warning-icon">⚠️</span>
                     <span class="warning-text">Please keep this tab open</span>

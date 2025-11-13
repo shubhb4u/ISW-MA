@@ -73,9 +73,9 @@ public without sharing class ISW_SelfRegistrationProcess {
             Account custAcc = Acc[0];
             createBuyerAccount(custAcc);
             createBuyerGroupMember(custAcc);
-            Id billtoShiptoId = CreateBillToShipTO(custAcc);
-            createContactPointAddress(custAcc);
-            updateAccountRequiredDatas(billtoShiptoId,custAcc);
+            // Id billtoShiptoId = CreateBillToShipTO(custAcc);
+            // createContactPointAddress(custAcc);
+            updateAccountRequiredDatas(custAcc);
         }
     }
 
@@ -130,8 +130,6 @@ public without sharing class ISW_SelfRegistrationProcess {
             insert buyerGrpMem;
         }
     }
-
-    //Modify existing checkout component to conditionally render Address entry form ----------
     private static Id CreateBillToShipTO(Account acc){
         Bill_To_Ship_To__c BTST = new Bill_To_Ship_To__c();
         BTST.Account__c = acc.id;
@@ -148,31 +146,26 @@ public without sharing class ISW_SelfRegistrationProcess {
         return BTST.Id;
     }
 
-    private static void updateAccountRequiredDatas(Id BTSTId, Account Acc){
-        Acc.Primary_Bill_To__c = BTSTId;
-        Acc.Primary_Ship_To__c = BTSTId;
-        Acc.Product_Family__c	= 'Jet'; // Ask ISW
-        Acc.Product_Line__c = 'Jet Reports'; //Remove and test it as it is being handled in CreateCPQ class
-        Acc.Payment_Terms__c = 'Net 30'; // Ask ISW
-        Acc.Legal_Entity__c = 'a6E2S0000005RddUAE';
-        Acc.BMI_SF_NS__NetSuiteID__c = '14550713';
-
-        //Modify existing checkout component to conditionally render Address entry form ----------
-        Acc.BillingStreet = '430 Heavener Court';
-        Acc.BillingCity = 'Garden City';
-        Acc.BillingState = 'New York';
-        Acc.BillingPostalCode = '11530';
-        Acc.BillingCountry = 'United States';
-        Acc.ShippingStreet = '430 Heavener Court';
-        Acc.ShippingCity = 'Garden City';
-        Acc.ShippingState = 'New York';
-        Acc.ShippingPostalCode = '11530';
-        Acc.ShippingCountry = 'United States';
+    private static void updateAccountRequiredDatas( Account Acc){
+        Acc.Product_Family__c	= 'Jet'; //ask ISW
+        Acc.Product_Line__c = 'Jet Reports'; //ask ISW
+        Acc.Payment_Terms__c = 'Net 30'; //ask ISW
+        Acc.Legal_Entity__c = getLegalEntity(); //ask ISW
+        Acc.BMI_SF_NS__NetSuiteID__c = '14550713'; //ask ISW
+        // Acc.BillingStreet = '430 Heavener Court';
+        // Acc.BillingCity = 'Garden City';
+        // Acc.BillingState = 'New York';
+        // Acc.BillingPostalCode = '11530';
+        // Acc.BillingCountry = 'United States';
+        // Acc.ShippingStreet = '430 Heavener Court';
+        // Acc.ShippingCity = 'Garden City';
+        // Acc.ShippingState = 'New York';
+        // Acc.ShippingPostalCode = '11530';
+        // Acc.ShippingCountry = 'United States';
         system.debug('Acc: ' + Acc);
         update acc;
     }
 
-    //Remove this and test out flow.
     private static void createContactPointAddress(Account acc) {
         ContactPointAddress CPA = new ContactPointAddress();
         CPA.Name = acc.Name + 'Shipping';
@@ -185,6 +178,11 @@ public without sharing class ISW_SelfRegistrationProcess {
         CPA.Street = '430 Heavener Court';
         insert CPA;
 
+    }
+
+    private static Id getLegalEntity() {
+        Legal_Entity__c legalEntity = [SELECT Id, Name FROM blng__LegalEntity__c WHERE Name = 'ISW LLC' LIMIT 1];
+        return legalEntity[0].Id;
     }
 
     @AuraEnabled

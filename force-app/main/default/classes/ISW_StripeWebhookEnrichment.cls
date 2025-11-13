@@ -28,7 +28,6 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
             ];
             
             if (logs.isEmpty()) {
-                System.debug('❌ Master record not found for session: ' + sessionId);
                 return;
             }
             
@@ -57,14 +56,23 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
                 log.ISW_Last_WebHook_Event__c = 'API enrichment';
                 log.ISW_Webhook_Processed_Date__c = System.now();
                 update log;
-                System.debug('✅ Master record enriched successfully');
-            } else {
-                System.debug('ℹ️ No enrichment needed - data already complete');
             }
             
         } catch (Exception e) {
-            System.debug('❌ Enrichment error: ' + e.getMessage());
-            System.debug('Stack: ' + e.getStackTraceString());
+            String recordIds = 'SessionId: ' + sessionId;
+            if (String.isNotBlank(paymentIntentId)) {
+                recordIds += ' | PaymentIntentId: ' + paymentIntentId;
+            }
+            if (String.isNotBlank(setupIntentId)) {
+                recordIds += ' | SetupIntentId: ' + setupIntentId;
+            }
+            
+            createErrorLog(
+                'ISW_StripeWebhookEnrichment.execute',
+                'ISW_Order_Payment_Summary__c',
+                recordIds,
+                e
+            );
         }
     }
     
@@ -83,14 +91,25 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
             HttpResponse res = http.send(req);
             
             if (res.getStatusCode() == 200) {
-                System.debug('✅ Fetched Payment Intent from Stripe API');
                 return (Map<String, Object>) JSON.deserializeUntyped(res.getBody());
             } else {
-                System.debug('❌ Stripe API error: ' + res.getStatusCode() + ' - ' + res.getBody());
+                // Log API error
+                Exception apiException = new CalloutException('Stripe API returned status ' + res.getStatusCode());
+                createErrorLog(
+                    'ISW_StripeWebhookEnrichment.fetchPaymentIntent',
+                    'Stripe_API',
+                    'PaymentIntentId: ' + paymentIntentId + ' | Status: ' + res.getStatusCode() + ' | Response: ' + res.getBody(),
+                    apiException
+                );
                 return null;
             }
         } catch (Exception e) {
-            System.debug('❌ Error fetching Payment Intent: ' + e.getMessage());
+            createErrorLog(
+                'ISW_StripeWebhookEnrichment.fetchPaymentIntent',
+                'Stripe_API',
+                'PaymentIntentId: ' + paymentIntentId,
+                e
+            );
             return null;
         }
     }
@@ -107,14 +126,25 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
             HttpResponse res = http.send(req);
             
             if (res.getStatusCode() == 200) {
-                System.debug('✅ Fetched Setup Intent from Stripe API');
                 return (Map<String, Object>) JSON.deserializeUntyped(res.getBody());
             } else {
-                System.debug('❌ Stripe API error: ' + res.getStatusCode() + ' - ' + res.getBody());
+                // Log API error
+                Exception apiException = new CalloutException('Stripe API returned status ' + res.getStatusCode());
+                createErrorLog(
+                    'ISW_StripeWebhookEnrichment.fetchSetupIntent',
+                    'Stripe_API',
+                    'SetupIntentId: ' + setupIntentId + ' | Status: ' + res.getStatusCode() + ' | Response: ' + res.getBody(),
+                    apiException
+                );
                 return null;
             }
         } catch (Exception e) {
-            System.debug('❌ Error fetching Setup Intent: ' + e.getMessage());
+            createErrorLog(
+                'ISW_StripeWebhookEnrichment.fetchSetupIntent',
+                'Stripe_API',
+                'SetupIntentId: ' + setupIntentId,
+                e
+            );
             return null;
         }
     }
@@ -134,21 +164,18 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
         if (String.isBlank(log.ISW_Payment_Method_ID__c) && String.isNotBlank(paymentMethodId)) {
             log.ISW_Payment_Method_ID__c = paymentMethodId;
             needsUpdate = true;
-            System.debug('✅ Adding payment method: ' + paymentMethodId);
         }
         
         // Update customer
         if (String.isBlank(log.ISW_Stripe_Customer_ID__c) && String.isNotBlank(customerId)) {
             log.ISW_Stripe_Customer_ID__c = customerId;
             needsUpdate = true;
-            System.debug('✅ Adding customer: ' + customerId);
         }
         
         // Update status
         if (!wasAlreadySucceeded && piData.get('status') == 'succeeded') {
             log.ISW_Payment_Status__c = 'Succeeded';
             needsUpdate = true;
-            System.debug('✅ Updating status to Succeeded');
         }
         
         // Get charge details from expanded latest_charge
@@ -160,7 +187,6 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
         // Publish event for ACH
         Boolean isACH = (log.ISW_Payment_Method_Type__c == 'us_bank_account');
         if (isACH && !wasAlreadySucceeded && piData.get('status') == 'succeeded' && String.isNotBlank(log.ISW_Quote__c)) {
-            System.debug('📢 ACH payment confirmed - publishing event');
             publishOrderActivationEvent(log.ISW_Quote__c, log.ISW_Cart_ID__c, log.Id);
         }
         
@@ -176,13 +202,11 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
         if (String.isBlank(log.ISW_Payment_Method_ID__c) && String.isNotBlank(paymentMethodId)) {
             log.ISW_Payment_Method_ID__c = paymentMethodId;
             needsUpdate = true;
-            System.debug('✅ Adding payment method: ' + paymentMethodId);
         }
         
         if (String.isBlank(log.ISW_Stripe_Customer_ID__c) && String.isNotBlank(customerId)) {
             log.ISW_Stripe_Customer_ID__c = customerId;
             needsUpdate = true;
-            System.debug('✅ Adding customer: ' + customerId);
         }
         
         return needsUpdate;
@@ -194,27 +218,21 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
         String chargeId = (String) chargeData.get('id');
         String receiptUrl = (String) chargeData.get('receipt_url');
         
-        System.debug('📝 Charge ID: ' + chargeId);
-        System.debug('📝 Receipt URL: ' + receiptUrl);
         
         if (String.isBlank(log.ISW_Stripe_Charge_ID__c) && String.isNotBlank(chargeId)) {
             log.ISW_Stripe_Charge_ID__c = chargeId;
             needsUpdate = true;
-            System.debug('✅ Adding charge ID: ' + chargeId);
         }
         
         if (String.isBlank(log.ISW_Receipt_Url__c) && String.isNotBlank(receiptUrl)) {
             log.ISW_Receipt_Url__c = receiptUrl;
             needsUpdate = true;
-            System.debug('✅ Adding receipt URL');
         }
         
         // Extract card/bank details
         if (chargeData.containsKey('payment_method_details')) {
             Map<String, Object> pmDetails = (Map<String, Object>) chargeData.get('payment_method_details');
             String type = (String) pmDetails.get('type');
-            
-            System.debug('💳 Payment Method Type: ' + type);
             
             if (type == 'card') {
                 Map<String, Object> card = (Map<String, Object>) pmDetails.get('card');
@@ -224,7 +242,6 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
                     log.ISW_Card_Exp_Month__c = card.get('exp_month') != null ? Double.valueOf(card.get('exp_month')) : null;
                     log.ISW_Card_Exp_Year__c = card.get('exp_year') != null ? Double.valueOf(card.get('exp_year')) : null;
                     needsUpdate = true;
-                    System.debug('✅ Adding card details: ' + log.ISW_Card_Brand__c + ' ending in ' + log.ISW_Card_Last_Four__c);
                 }
             } else if (type == 'us_bank_account') {
                 Map<String, Object> bankAccount = (Map<String, Object>) pmDetails.get('us_bank_account');
@@ -232,7 +249,6 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
                     log.ISW_Card_Last_Four__c = (String) bankAccount.get('last4');
                     log.ISW_Card_Brand__c = (String) bankAccount.get('bank_name');
                     needsUpdate = true;
-                    System.debug('✅ Adding bank details: ' + log.ISW_Card_Brand__c + ' ending in ' + log.ISW_Card_Last_Four__c);
                 }
             }
         }
@@ -251,10 +267,63 @@ public class ISW_StripeWebhookEnrichment implements Queueable, Database.AllowsCa
             
             Database.SaveResult result = EventBus.publish(event);
             if (result.isSuccess()) {
-                System.debug('✅ Platform event published');
+                System.debug('✅ Platform event published successfully');
+            } else {
+                System.debug('❌ Platform event failed to publish');
             }
+            
         } catch (Exception e) {
-            System.debug('❌ Event error: ' + e.getMessage());
+            createErrorLog(
+                'ISW_StripeWebhookEnrichment.publishOrderActivationEvent',
+                'ISW_Stripe_Payment_Event__e',
+                'QuoteId: ' + quoteId + ' | CartId: ' + cartId + ' | PaymentLogId: ' + paymentLogId,
+                e
+            );
+        }
+    }
+    
+    /**
+     * @description Creates an error log record in Apex_Job_Error__c
+     * @param jobName The name of the method/job where error occurred
+     * @param objectName The Salesforce object being processed
+     * @param recordIds Comma-separated string of record IDs that failed
+     * @param ex The exception that was caught
+     */
+    private static void createErrorLog(String jobName, String objectName, String recordIds, Exception ex) {
+        try {
+            String errorMessage = 'An exception was caught @ ' + System.now().format('yyyy-MM-dd HH:mm:ss') + '\n';
+            errorMessage += 'Below is the exception information:\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Message:\n' + ex.getMessage() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Cause:\n' + (ex.getCause() != null ? String.valueOf(ex.getCause()) : 'null') + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Type:\n' + ex.getTypeName() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Line:\n' + ex.getLineNumber() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Stack Trace:\n' + ex.getStackTraceString() + '\n';
+            errorMessage += '--------------------------------------------------------------------------';
+            
+            String errorSnippet = ex.getMessage();
+            if (errorSnippet != null && errorSnippet.length() > 255) {
+                errorSnippet = errorSnippet.substring(0, 252) + '...';
+            }
+            
+            Apex_Job_Error__c errorLog = new Apex_Job_Error__c();
+            errorLog.Job_Name__c = jobName;
+            errorLog.Object_Name__c = objectName;
+            errorLog.Error_Message__c = errorMessage;
+            errorLog.Error_Snippet__c = errorSnippet;
+            errorLog.Ids_With_Errors__c = recordIds;
+            errorLog.Additional_Ids__c = recordIds;
+            
+            insert errorLog;
+            
+            System.debug('✅ Error log created: ' + errorLog.Id);
+            
+        } catch (Exception logException) {
+            System.debug('❌ Failed to create error log: ' + logException.getMessage());
         }
     }
 }

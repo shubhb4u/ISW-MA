@@ -1,12 +1,11 @@
 public without sharing class ISW_OrderWebHookEventHandler {
 
     public static void handleEvents(List<ISW_Stripe_Payment_Event__e> events) {
+        
         if (events == null || events.isEmpty()) {
-            System.debug('No platform events to process');
+            System.debug('⚠️ No platform events to process');
             return;
         }
-
-        System.debug('Processing ' + events.size() + ' platform events');
 
         Set<String> quoteIds = new Set<String>();
         Set<Id> cartIds = new Set<Id>();
@@ -19,32 +18,10 @@ public without sharing class ISW_OrderWebHookEventHandler {
                 cartIds.add(event.ISW_Cart_Id__c);
             }
         }
-
-        // Check payment status before closing cart
-        // Only close carts with confirmed payments (not ACH pending)
-        if (!cartIds.isEmpty()) {
-            List<ISW_Order_Payment_Summary__c> paymentLogs = [
-                SELECT Id, ISW_Cart_ID__c, ISW_Payment_Status__c
-                FROM ISW_Order_Payment_Summary__c
-                WHERE ISW_Cart_ID__c IN :cartIds
-                AND (ISW_Payment_Status__c = 'Succeeded' 
-                     OR ISW_Payment_Status__c = 'Processing')
-            ];
-            
-            Set<Id> confirmedCartIds = new Set<Id>();
-            for (ISW_Order_Payment_Summary__c log : paymentLogs) {
-                confirmedCartIds.add(log.ISW_Cart_ID__c);
-                System.debug('✅ Cart ' + log.ISW_Cart_ID__c + ' has confirmed payment: ' + log.ISW_Payment_Status__c);
-            }
-            
-            if (!confirmedCartIds.isEmpty()) {
-                System.debug('Closing ' + confirmedCartIds.size() + ' carts with confirmed payments');
-                System.enqueueJob(new ISW_closeCartQueueable(confirmedCartIds));
-            } else {
-                System.debug('⏳ No carts to close - all payments still pending');
-            }
-        }
-
+        
+        // ✅ Track success for cart closing decision
+        Boolean orderProcessingSucceeded = false;
+        
         // Step 1: Update quotes to primary
         List<SBQQ__Quote__c> updatedQuotes = updateQuotes(quoteIds);
 
@@ -59,18 +36,72 @@ public without sharing class ISW_OrderWebHookEventHandler {
             // Step 4: Activate orders and update Bill_Now_New__c
             List<Order> activatedOrders = updateOrders(updatedQuotes);
             
-            // Step 5: Link payment logs to orders
             if (activatedOrders != null && !activatedOrders.isEmpty()) {
+                orderProcessingSucceeded = true; 
+                
+                // Step 5: Link payment logs to orders
                 linkPaymentLogsToOrders(activatedOrders, quoteIds);
+            } else {
+                System.debug('⚠️ No orders to activate');
             }
             
-            System.debug('Completed post-quote processing for ' + updatedQuotes.size() + ' quotes');
+        } else {
+            System.debug('⚠️ No quotes were updated - skipping downstream processing');
         }
+        
+        // ════════════════════════════════════════════════════════════════════════
+        // ✅✅✅ CART CLOSING - ONLY IF ORDER PROCESSING SUCCEEDED ✅✅✅
+        // ════════════════════════════════════════════════════════════════════════
+        if (orderProcessingSucceeded && !cartIds.isEmpty()) {
+            
+            try {
+                List<ISW_Order_Payment_Summary__c> paymentLogs = [
+                    SELECT Id, ISW_Cart_ID__c, ISW_Payment_Status__c
+                    FROM ISW_Order_Payment_Summary__c
+                    WHERE ISW_Cart_ID__c IN :cartIds
+                    AND (ISW_Payment_Status__c = 'Succeeded' OR ISW_Payment_Status__c = 'Processing')
+                ];
+                
+                System.debug('💳 Found ' + paymentLogs.size() + ' confirmed payment(s)');
+                
+                Set<Id> confirmedCartIds = new Set<Id>();
+                for (ISW_Order_Payment_Summary__c log : paymentLogs) {
+                    confirmedCartIds.add(log.ISW_Cart_ID__c);
+                }
+                
+                if (!confirmedCartIds.isEmpty()) {
+                    System.enqueueJob(new ISW_closeCartQueueable(confirmedCartIds));
+                } else {
+                    System.debug('⏳ No carts to close - payments still pending');
+                }
+                
+            } catch (Exception e) {
+                System.debug('❌ Error in cart closing logic: ' + e.getMessage());
+                createErrorLog(
+                    'ISW_OrderWebHookEventHandler.handleEvents - Cart Closing',
+                    'WebCart',
+                    String.join(new List<Id>(cartIds), ','),
+                    e
+                );
+            }
+        } else {
+            if (!orderProcessingSucceeded) {
+                System.debug('⚠️ Skipping cart closure - order processing did not complete successfully');
+            } else if (cartIds.isEmpty()) {
+                System.debug('ℹ️ No cart IDs to process');
+            }
+        }
+        
     }
 
     public static List<SBQQ__Quote__c> updateQuotes(Set<String> quoteIds) {
+        System.debug('  → updateQuotes called with ' + quoteIds.size() + ' quote ID(s)');
+        
         List<SBQQ__Quote__c> quoteListToUpdate = new List<SBQQ__Quote__c>();
-        if (quoteIds.isEmpty()) return quoteListToUpdate;
+        if (quoteIds.isEmpty()) {
+            System.debug('  ⚠️ No quote IDs to process');
+            return quoteListToUpdate;
+        }
 
         try {
             List<SBQQ__Quote__c> quoteList = [
@@ -78,6 +109,7 @@ public without sharing class ISW_OrderWebHookEventHandler {
                 FROM SBQQ__Quote__c 
                 WHERE Id IN :quoteIds
             ];
+            
 
             for (SBQQ__Quote__c quote : quoteList) {
                 quote.SBQQ__Primary__c = true;
@@ -86,60 +118,86 @@ public without sharing class ISW_OrderWebHookEventHandler {
 
             if (!quoteListToUpdate.isEmpty()) {
                 update quoteListToUpdate;
-                System.debug('Updated ' + quoteListToUpdate.size() + ' quotes to primary');
             }
         } catch (Exception e) {
-            System.debug('Error updating quotes: ' + e.getMessage());
+            System.debug('  ❌ Error updating quotes: ' + e.getMessage());
+            createErrorLog(
+                'ISW_OrderWebHookEventHandler.updateQuotes',
+                'SBQQ__Quote__c',
+                String.join(new List<String>(quoteIds), ','),
+                e
+            );
         }
         return quoteListToUpdate;
     }
 
     private static void syncPricebookToOpportunity(List<SBQQ__Quote__c> quoteList) {
         List<Opportunity> oppsToUpdate = new List<Opportunity>();
+        Set<Id> oppIds = new Set<Id>();
+        
         for (SBQQ__Quote__c quote : quoteList) {
             if (quote.SBQQ__Opportunity2__c != null && quote.SBQQ__PriceBook__c != null) {
                 oppsToUpdate.add(new Opportunity(
                     Id = quote.SBQQ__Opportunity2__c,
                     Pricebook2Id = quote.SBQQ__PriceBook__c
                 ));
+                oppIds.add(quote.SBQQ__Opportunity2__c);
             }
         }
+        
+        
         if (!oppsToUpdate.isEmpty()) {
             try {
                 update oppsToUpdate;
-                System.debug('Synced pricebook to ' + oppsToUpdate.size() + ' opportunities');
             } catch (Exception e) {
-                System.debug('Error syncing pricebook: ' + e.getMessage());
+                System.debug('  ❌ Error syncing pricebook: ' + e.getMessage());
+                createErrorLog(
+                    'ISW_OrderWebHookEventHandler.syncPricebookToOpportunity',
+                    'Opportunity',
+                    String.join(new List<Id>(oppIds), ','),
+                    e
+                );
             }
         }
     }
 
     private static void opportunityStageToUpdate(List<SBQQ__Quote__c> quoteList) {
+        
         Set<Id> oppIds = new Set<Id>();
         for (SBQQ__Quote__c quote : quoteList) {
             if (quote.SBQQ__Opportunity2__c != null) oppIds.add(quote.SBQQ__Opportunity2__c);
         }
-        if (oppIds.isEmpty()) return;
-
-        List<Opportunity> oppsToUpdate = [
-            SELECT Id FROM Opportunity WHERE Id IN :oppIds
-        ];
-
-        for (Opportunity opp : oppsToUpdate) {
-            opp.StageName = 'Closed Won';
-            opp.Win_Loss_Reason__c = 'E-commerce Web Order';
-            opp.Win_Loss_Sub_Reason__c = 'N/A';
+        
+        if (oppIds.isEmpty()) {
+            System.debug('  ⚠️ No opportunity IDs to update');
+            return;
         }
-
+        
         try {
+            List<Opportunity> oppsToUpdate = [
+                SELECT Id FROM Opportunity WHERE Id IN :oppIds
+            ];
+
+            for (Opportunity opp : oppsToUpdate) {
+                opp.StageName = 'Closed Won';
+                opp.Win_Loss_Reason__c = 'E-commerce Web Order';
+                opp.Win_Loss_Sub_Reason__c = 'N/A';
+            }
+
             update oppsToUpdate;
-            System.debug('Updated ' + oppsToUpdate.size() + ' opportunities to Closed Won');
         } catch (Exception e) {
-            System.debug('Error updating opportunity stage: ' + e.getMessage());
+            System.debug('  ❌ Error updating opportunity stage: ' + e.getMessage());
+            createErrorLog(
+                'ISW_OrderWebHookEventHandler.opportunityStageToUpdate',
+                'Opportunity',
+                String.join(new List<Id>(oppIds), ','),
+                e
+            );
         }
     }
 
     private static List<Order> updateOrders(List<SBQQ__Quote__c> quoteList) {
+        
         List<Id> quoteIds = new List<Id>();
         for (SBQQ__Quote__c q : quoteList) quoteIds.add(q.Id);
 
@@ -149,45 +207,63 @@ public without sharing class ISW_OrderWebHookEventHandler {
             WHERE SBQQ__Quote__c IN :quoteIds
         ];
 
-        if (orders.isEmpty()) return null;
+        if (orders.isEmpty()) {
+            System.debug('  ⚠️ No orders found for quotes');
+            return null;
+        }
+
+        Set<Id> orderIds = new Set<Id>();
+        for (Order o : orders) orderIds.add(o.Id);
 
         // Step 1: Activate orders
         for (Order o : orders) {
             o.Status = 'Activated';
         }
+        
         try {
             update orders;
-            System.debug('Activated ' + orders.size() + ' orders');
         } catch (Exception e) {
-            System.debug('Error activating orders: ' + e.getMessage());
+            System.debug('  ❌ Error activating orders: ' + e.getMessage());
+            createErrorLog(
+                'ISW_OrderWebHookEventHandler.updateOrders - Activation',
+                'Order',
+                String.join(new List<Id>(orderIds), ','),
+                e
+            );
             return null;
         }
 
         // Step 2: Update blng__BillNow__c for orders with TotalAmount > 0
-        List<Order> updatedOrders = [
-            SELECT Id, blng__BillNow__c FROM Order WHERE Id IN :orders AND TotalAmount > 0
-        ];
-
-        for (Order o : updatedOrders) {
-            o.blng__BillNow__c = true;
-        }
-
         try {
-            update updatedOrders;
-            System.debug('Updated blng__BillNow__c for ' + updatedOrders.size() + ' orders');
+            List<Order> updatedOrders = [
+                SELECT Id, blng__BillNow__c FROM Order WHERE Id IN :orders AND TotalAmount > 0
+            ];
+
+            for (Order o : updatedOrders) {
+                o.blng__BillNow__c = true;
+            }
+
+            if (!updatedOrders.isEmpty()) {
+                update updatedOrders;
+            }
         } catch (Exception e) {
-            System.debug('Error updating blng__BillNow__c: ' + e.getMessage());
+            System.debug('  ❌ Error updating blng__BillNow__c: ' + e.getMessage());
+            createErrorLog(
+                'ISW_OrderWebHookEventHandler.updateOrders - BillNow',
+                'Order',
+                String.join(new List<Id>(orderIds), ','),
+                e
+            );
         }
 
         return orders;
     }
 
-    // Link payment logs to orders after orders are created
     private static void linkPaymentLogsToOrders(List<Order> orders, Set<String> quoteIds) {
-        System.debug('🔗 Linking payment logs to orders');
+        
+        Set<Id> paymentLogIds = new Set<Id>();
         
         try {
-            // Build map of Quote ID → Order ID
             Map<Id, Id> quoteToOrderMap = new Map<Id, Id>();
             for (Order o : orders) {
                 if (o.SBQQ__Quote__c != null) {
@@ -195,39 +271,77 @@ public without sharing class ISW_OrderWebHookEventHandler {
                 }
             }
             
-            System.debug('Quote to Order mapping: ' + quoteToOrderMap.size() + ' entries');
-            
-            // Query payment logs that need to be linked (have quoteId but no Order)
             List<ISW_Order_Payment_Summary__c> paymentLogsToUpdate = [
                 SELECT Id, ISW_Quote__c, ISW_Order__c, ISW_Stripe_Session_Id__c
                 FROM ISW_Order_Payment_Summary__c
                 WHERE ISW_Quote__c IN :quoteIds
                 AND ISW_Order__c = null
             ];
+                        
+            for (ISW_Order_Payment_Summary__c log : paymentLogsToUpdate) {
+                paymentLogIds.add(log.Id);
+            }
             
-            System.debug('Found ' + paymentLogsToUpdate.size() + ' payment logs to link');
-            
-            // Link payment logs to their orders
             for (ISW_Order_Payment_Summary__c log : paymentLogsToUpdate) {
                 if (quoteToOrderMap.containsKey(log.ISW_Quote__c)) {
                     Id orderId = quoteToOrderMap.get(log.ISW_Quote__c);
                     log.ISW_Order__c = orderId;
-                    System.debug('  → Linking payment log ' + log.ISW_Stripe_Session_Id__c + ' to Order ' + orderId);
                 }
             }
             
-            // Update payment logs with Order IDs
             if (!paymentLogsToUpdate.isEmpty()) {
                 update paymentLogsToUpdate;
-                System.debug('✅ Successfully linked ' + paymentLogsToUpdate.size() + ' payment logs to orders');
             } else {
-                System.debug('ℹ️ No payment logs found to link (this might be normal for non-Stripe orders)');
+                System.debug('  ℹ️ No payment logs found to link');
             }
             
         } catch (Exception e) {
-            System.debug('❌ Error linking payment logs to orders: ' + e.getMessage());
-            System.debug('Stack: ' + e.getStackTraceString());
-            // Don't throw - we don't want to break order activation if payment log linking fails
+            System.debug('  ❌ Error linking payment logs: ' + e.getMessage());
+            createErrorLog(
+                'ISW_OrderWebHookEventHandler.linkPaymentLogsToOrders',
+                'ISW_Order_Payment_Summary__c',
+                String.join(new List<Id>(paymentLogIds), ','),
+                e
+            );
+        }
+    }
+
+    /**
+     * @description Creates an error log record in Apex_Job_Error__c
+     */
+    private static void createErrorLog(String jobName, String objectName, String recordIds, Exception ex) {
+        try {
+            String errorMessage = 'An exception was caught @ ' + System.now().format('yyyy-MM-dd HH:mm:ss') + '\n';
+            errorMessage += 'Below is the exception information:\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Message:\n' + ex.getMessage() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Cause:\n' + (ex.getCause() != null ? String.valueOf(ex.getCause()) : 'null') + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Type:\n' + ex.getTypeName() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Line:\n' + ex.getLineNumber() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Stack Trace:\n' + ex.getStackTraceString() + '\n';
+            errorMessage += '--------------------------------------------------------------------------';
+            
+            String errorSnippet = ex.getMessage();
+            if (errorSnippet != null && errorSnippet.length() > 255) {
+                errorSnippet = errorSnippet.substring(0, 252) + '...';
+            }
+            
+            Apex_Job_Error__c errorLog = new Apex_Job_Error__c();
+            errorLog.Job_Name__c = jobName;
+            errorLog.Object_Name__c = objectName;
+            errorLog.Error_Message__c = errorMessage;
+            errorLog.Error_Snippet__c = errorSnippet;
+            errorLog.Ids_With_Errors__c = recordIds;
+            errorLog.Additional_Ids__c = recordIds; 
+            
+            insert errorLog;
+                        
+        } catch (Exception logException) {
+            System.debug('❌ Failed to create error log: ' + logException.getMessage());
         }
     }
 }

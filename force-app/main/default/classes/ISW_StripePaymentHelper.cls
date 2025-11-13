@@ -11,20 +11,9 @@ public without sharing class ISW_StripePaymentHelper {
     public static String publicKey;
     
     static {
-        // Stripe_Credential__mdt credentials = [
-        //     SELECT Client_Id__c, Client_Secret__c, Base_Url__c 
-        //     FROM Stripe_Credential__mdt 
-        //     WHERE DeveloperName = :STRIPE_CREDENTIAL_NAME 
-        //     LIMIT 1
-        // ];
-        // secretKey = credentials.Client_Secret__c;
-        // publicKey = credentials.Client_Id__c;
-        // baseURL = credentials.Base_Url__c;
-
         secretKey = 'sk_test_51S8oRrENyT9uFAC843LRosAOah9Vib9kFGBkUvynSrEir0kb9I1GMZvrUVODNW4lavKRmzRZfcjc8jEKdO6n3Fgb00JzzZkOXS';
         publicKey = 'pk_test_51S8oRrENyT9uFAC8IKN0BeMuesgIrKVnHAhSUfSBc1V9Gsczh1AkPUL1Fw9SPWbaawctybfhvc9txAIzQhbQGU5f00REeBvZDw';
         baseURL = 'https://api.stripe.com';
-    
     }
     
     @AuraEnabled(cacheable=true)
@@ -40,6 +29,12 @@ public without sharing class ISW_StripePaymentHelper {
                 WHERE SBQQ__Quote__c = :quoteId
             ];
         } catch (Exception e) {
+            createErrorLog(
+                'ISW_StripePaymentHelper.getQuoteLineItems',
+                'SBQQ__QuoteLine__c',
+                quoteId,
+                e
+            );
             throw new AuraHandledException('Error fetching quote line items: ' + e.getMessage());
         }
     }
@@ -49,6 +44,7 @@ public without sharing class ISW_StripePaymentHelper {
      * Returns Map<String, Object> to match expected format { url: String, id: String }
      * @param productsJson JSON string of products
      * @param quoteId Quote identifier
+     * @param cartId Cart identifier
      * @return Map containing payment URL and ID
      */
     @AuraEnabled
@@ -93,11 +89,20 @@ public without sharing class ISW_StripePaymentHelper {
             result.put('itemCount', analysis.itemCount);
             result.put('paymentType', paymentResponse.paymentType);
             
-            
             return result;
             
         } catch (Exception e) {
-            logError('sendPaymentRequest', e);
+            String recordIds = quoteId;
+            if (String.isNotBlank(cartId)) {
+                recordIds += ',' + cartId;
+            }
+            
+            createErrorLog(
+                'ISW_StripePaymentHelper.sendPaymentRequest',
+                'SBQQ__Quote__c',
+                recordIds,
+                e
+            );
             throw new AuraHandledException('Payment processing failed: ' + e.getMessage());
         }
     }
@@ -110,25 +115,22 @@ public without sharing class ISW_StripePaymentHelper {
         
         analysis.totalAmount = 0;
         analysis.itemCount = items.size();
-        analysis.curr = items[0]?.CurrencyIsoCode; // Default --------------------------CHANGE------------------
+        analysis.curr = items[0]?.CurrencyIsoCode;
         analysis.hasTrialProducts = false;
         
-        Decimal listPriceTotal = 0; // For trial detection
+        Decimal listPriceTotal = 0;
         
         // Calculate totals and detect currency
         for (SBQQ__QuoteLine__c item : items) {
-            // Use ListPrice sum for trial detection -----------------------?????????????????????-----------
             Decimal listPriceLineTotal = (item.SBQQ__ListPrice__c ?? 0) * (item.SBQQ__Quantity__c ?? 1);
             listPriceTotal += listPriceLineTotal;
             
-            // Use NetTotal for actual payment amount
             analysis.totalAmount += (item.SBQQ__NetTotal__c ?? 0);
             
             if (String.isNotBlank(item.CurrencyIsoCode)) {
                 analysis.curr = item.CurrencyIsoCode;
             }
             
-            // Check if this is a trial product (based on ListPrice)
             if ((item.SBQQ__ListPrice__c ?? 0) == 0) {
                 analysis.hasTrialProducts = true;
             }
@@ -141,7 +143,6 @@ public without sharing class ISW_StripePaymentHelper {
         analysis.description = 'Quote with ' + analysis.itemCount + ' item(s)';
         if (isTrial) {
             analysis.description = 'Trial access for ' + analysis.itemCount + ' product(s)';
-            // For trial, override totalAmount to 0 (even if NetTotal might be different)
             analysis.totalAmount = 0;
         }
         
@@ -155,46 +156,29 @@ public without sharing class ISW_StripePaymentHelper {
         PaymentResponse response = new PaymentResponse();
         
         try {
-            // Get customer email
             String customerEmail = getCurrentUserEmail();
-            
-            // Create or get Stripe customer
             String customerId = getOrCreateStripeCustomer(customerEmail);
-            
-            // Create checkout session in setup mode
             String checkoutUrl = createSetupCheckoutSession(customerId, analysis, quoteId, cartId);
             
             response.paymentUrl = checkoutUrl;
-            // response.paymentId = setupIntentId;
             response.paymentType = 'trial_validation';
             
         } catch (Exception e) {
+            String recordIds = quoteId;
+            if (String.isNotBlank(cartId)) {
+                recordIds += ',' + cartId;
+            }
+            
+            createErrorLog(
+                'ISW_StripePaymentHelper.processTrialValidation',
+                'SBQQ__Quote__c',
+                recordIds,
+                e
+            );
             throw new AuraHandledException('Trial validation setup failed: ' + e.getMessage());
         }
         
         return response;
-    }
-    
-    
-    /**
-     * @description Create Setup Intent for $0 quote validation
-     */
-
-    //1. I see pre existing quotes for trial products also, so I am also creating opp/quotes for $0 trial products
-    //2. If validation succeeds, just enable ordered w/o using webhooks. Also, immediate order placement does not work for ACH since payment will be received in 4-7 days. Also, Cannot - license limitation of B2B users
-    //---------------------------->>>>>>>>>>>>>>>>>>>>????????????????????-------------------------------------------
-    private static String createSetupIntentForValidation(String customerId, QuoteAnalysis analysis, String quoteId) {
-        String requestBody = 'customer=' + EncodingUtil.urlEncode(customerId, 'UTF-8') +
-                           '&payment_method_types[]=card' +
-                           '&usage=off_session' +
-                           '&description=' + EncodingUtil.urlEncode(analysis.description, 'UTF-8') +
-                           '&metadata[quoteId]=' + EncodingUtil.urlEncode(quoteId, 'UTF-8') +
-                           '&metadata[source]=salesforce_b2b_commerce' +
-                           '&metadata[type]=trial_validation' +
-                           '&metadata[itemCount]=' + analysis.itemCount;
-        
-        Map<String, Object> response = makeStripeAPICall('/v1/setup_intents', 'POST', requestBody);
-        return (String) response.get('id');
     }
     
     /**
@@ -230,13 +214,8 @@ public without sharing class ISW_StripePaymentHelper {
         PaymentResponse response = new PaymentResponse();
         
         try {
-            // ✅ Get customer email
             String customerEmail = getCurrentUserEmail();
-            
-            // ✅ Get or create Stripe customer (same logic as setup mode)
             String customerId = getOrCreateStripeCustomer(customerEmail);
-            
-            // ✅ Pass customer ID (not email)
             String checkoutUrl = createPaymentCheckoutSession(analysis, customerId, quoteId, cartId);
             
             response.paymentUrl = checkoutUrl;
@@ -244,6 +223,17 @@ public without sharing class ISW_StripePaymentHelper {
             response.paymentType = 'single_payment';
             
         } catch (Exception e) {
+            String recordIds = quoteId;
+            if (String.isNotBlank(cartId)) {
+                recordIds += ',' + cartId;
+            }
+            
+            createErrorLog(
+                'ISW_StripePaymentHelper.processSinglePayment',
+                'SBQQ__Quote__c',
+                recordIds,
+                e
+            );
             throw new AuraHandledException('Single payment processing failed: ' + e.getMessage());
         }
         
@@ -264,12 +254,10 @@ public without sharing class ISW_StripePaymentHelper {
                         '&cancel_url=' + EncodingUtil.urlEncode(cancelUrl, 'UTF-8') +
                         '&customer=' + EncodingUtil.urlEncode(customerId, 'UTF-8') +
                         '&payment_intent_data[setup_future_usage]=off_session' +
-                        // Line items
                         '&line_items[0][price_data][currency]=' + EncodingUtil.urlEncode(analysis.curr.toLowerCase(), 'UTF-8') +
                         '&line_items[0][price_data][product_data][name]=' + EncodingUtil.urlEncode(analysis.description, 'UTF-8') +
                         '&line_items[0][price_data][unit_amount]=' + amountInCents +
                         '&line_items[0][quantity]=1' +
-                        // Metadata
                         '&metadata[quoteId]=' + EncodingUtil.urlEncode(quoteId, 'UTF-8') +
                         '&metadata[cartId]=' + EncodingUtil.urlEncode(cartId, 'UTF-8') +
                         '&metadata[source]=salesforce_b2b_commerce' +
@@ -284,24 +272,29 @@ public without sharing class ISW_StripePaymentHelper {
      * @description Get or create Stripe customer - simplified
      */
     private static String getOrCreateStripeCustomer(String email) {
-        // STEP 1: First, search for existing customer
-        String existingCustomerId = findExistingCustomer(email);
-        
-        if (String.isNotBlank(existingCustomerId)) {
-            System.debug('Found existing customer: ' + existingCustomerId + ' for email: ' + email);
-            return existingCustomerId;
-        }
-        
-        // STEP 2: Only create if no existing customer found
-        String requestBody = 'email=' + EncodingUtil.urlEncode(email, 'UTF-8') +
-                           '&metadata[source]=salesforce_b2b_commerce';
-        
         try {
+            // First, search for existing customer
+            String existingCustomerId = findExistingCustomer(email);
+            
+            if (String.isNotBlank(existingCustomerId)) {
+                return existingCustomerId;
+            }
+            
+            // Only create if no existing customer found
+            String requestBody = 'email=' + EncodingUtil.urlEncode(email, 'UTF-8') +
+                               '&metadata[source]=salesforce_b2b_commerce';
+            
             Map<String, Object> response = makeStripeAPICall('/v1/customers', 'POST', requestBody);
             String newCustomerId = (String) response.get('id');
-            System.debug('Created new customer: ' + newCustomerId + ' for email: ' + email);
             return newCustomerId;
+            
         } catch (Exception e) {
+            createErrorLog(
+                'ISW_StripePaymentHelper.getOrCreateStripeCustomer',
+                'Stripe_Customer',
+                email,
+                e
+            );
             throw new AuraHandledException('Failed to create customer: ' + e.getMessage());
         }
     }
@@ -311,7 +304,6 @@ public without sharing class ISW_StripePaymentHelper {
      */
     private static String findExistingCustomer(String email) {
         try {
-            // Use the list endpoint instead of search for better reliability
             String endpoint = '/v1/customers?email=' + EncodingUtil.urlEncode(email, 'UTF-8') + '&limit=1';
             
             Map<String, Object> response = makeStripeAPICall(endpoint, 'GET', null);
@@ -322,59 +314,90 @@ public without sharing class ISW_StripePaymentHelper {
                 return (String) customer.get('id');
             }
             
-            return null; // No existing customer found
+            return null;
             
         } catch (Exception e) {
-            System.debug('Error finding existing customer: ' + e.getMessage());
-            return null; // Treat as no existing customer
+            createErrorLog(
+                'ISW_StripePaymentHelper.findExistingCustomer',
+                'Stripe_Customer',
+                email,
+                e
+            );
+            return null;
         }
     }
     
     /**
-     * @description Make Stripe API call - keeping original implementation
+     * @description Make Stripe API call
      */
     private static Map<String, Object> makeStripeAPICall(String endpoint, String method, String body) {
-        HttpRequest request = new HttpRequest();
-        
-        // Handle full URL vs endpoint
-        String fullUrl = endpoint.startsWith('http') ? endpoint : baseURL + endpoint;
-        request.setEndpoint(fullUrl);
-        request.setMethod(method);
-        
-        // Set headers
-        String authHeader = 'Basic ' + EncodingUtil.base64Encode(Blob.valueOf(secretKey + ':'));
-        request.setHeader('Authorization', authHeader);
-        request.setHeader('Content-Type', 'application/x-www-form-urlencoded');
-        request.setHeader('Stripe-Version', '2023-10-16');
-        
-        if (String.isNotBlank(body)) {
-            request.setBody(body);
-        }
-        
-        Http http = new Http();
-        HttpResponse response = http.send(request);
-        
-        if (response.getStatusCode() >= 200 && response.getStatusCode() < 300) {
-            return (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
-        } else {
-            Map<String, Object> errorResponse = (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
-            Map<String, Object> error = (Map<String, Object>) errorResponse.get('error');
-            String errorMessage = error != null ? (String) error.get('message') : 'Unknown error';
-            throw new AuraHandledException('Stripe API Error: ' + errorMessage);
+        try {
+            HttpRequest request = new HttpRequest();
+            
+            String fullUrl = endpoint.startsWith('http') ? endpoint : baseURL + endpoint;
+            request.setEndpoint(fullUrl);
+            request.setMethod(method);
+            
+            String authHeader = 'Basic ' + EncodingUtil.base64Encode(Blob.valueOf(secretKey + ':'));
+            request.setHeader('Authorization', authHeader);
+            request.setHeader('Content-Type', 'application/x-www-form-urlencoded');
+            request.setHeader('Stripe-Version', '2023-10-16');
+            
+            if (String.isNotBlank(body)) {
+                request.setBody(body);
+            }
+            
+            Http http = new Http();
+            HttpResponse response = http.send(request);
+            
+            if (response.getStatusCode() >= 200 && response.getStatusCode() < 300) {
+                return (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
+            } else {
+                Map<String, Object> errorResponse = (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
+                Map<String, Object> error = (Map<String, Object>) errorResponse.get('error');
+                String errorMessage = error != null ? (String) error.get('message') : 'Unknown error';
+                
+                // Log Stripe API error before throwing
+                Exception stripeException = new AuraHandledException('Stripe API Error: ' + errorMessage);
+                createErrorLog(
+                    'ISW_StripePaymentHelper.makeStripeAPICall',
+                    'Stripe_API',
+                    endpoint + ' | Status: ' + response.getStatusCode(),
+                    stripeException
+                );
+                
+                throw stripeException;
+            }
+            
+        } catch (AuraHandledException e) {
+            // Re-throw AuraHandledException (already logged)
+            throw e;
+        } catch (Exception e) {
+            // Log unexpected errors
+            createErrorLog(
+                'ISW_StripePaymentHelper.makeStripeAPICall',
+                'Stripe_API',
+                endpoint,
+                e
+            );
+            throw new AuraHandledException('API call failed: ' + e.getMessage());
         }
     }
     
-    
     /**
-     * @description Get current user email - keeping original implementation
+     * @description Get current user email
      */
     private static String getCurrentUserEmail() {
         try {
-            User currentUser = [SELECT Email FROM User WHERE Id = :UserInfo.getUserId() 
-                LIMIT 1
-            ];
+            User currentUser = [SELECT Email FROM User WHERE Id = :UserInfo.getUserId() LIMIT 1];
             return currentUser.Email;
         } catch (Exception e) {
+            createErrorLog(
+                'ISW_StripePaymentHelper.getCurrentUserEmail',
+                'User',
+                UserInfo.getUserId(),
+                e
+            );
             return 'Shubham.m@etg.digital'; // Fallback
         }
     }
@@ -388,7 +411,7 @@ public without sharing class ISW_StripePaymentHelper {
     }
     
     /**
-     * @description Get cancel URL - keeping original implementation
+     * @description Get cancel URL
      */
     private static String getCancelUrl() {
         String baseUrl = 'https://glsft2--ma.sandbox.my.site.com/insightsoftwareb2bstore';
@@ -396,11 +419,48 @@ public without sharing class ISW_StripePaymentHelper {
     }
     
     /**
-     * @description Log error for monitoring - keeping original implementation
+     * @description Creates an error log record in Apex_Job_Error__c
+     * @param jobName The name of the method/job where error occurred
+     * @param objectName The Salesforce object being processed
+     * @param recordIds Comma-separated string of record IDs that failed
+     * @param ex The exception that was caught
      */
-    private static void logError(String methodName, Exception e) {
-        System.debug(LoggingLevel.ERROR, 'Error in ' + methodName + ': ' + e.getMessage());
-        System.debug(LoggingLevel.ERROR, 'Stack Trace: ' + e.getStackTraceString());
+    private static void createErrorLog(String jobName, String objectName, String recordIds, Exception ex) {
+        try {
+            String errorMessage = 'An exception was caught @ ' + System.now().format('yyyy-MM-dd HH:mm:ss') + '\n';
+            errorMessage += 'Below is the exception information:\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Message:\n' + ex.getMessage() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Cause:\n' + (ex.getCause() != null ? String.valueOf(ex.getCause()) : 'null') + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Type:\n' + ex.getTypeName() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Line:\n' + ex.getLineNumber() + '\n';
+            errorMessage += '--------------------------------------------------------------------------\n';
+            errorMessage += 'Exception Stack Trace:\n' + ex.getStackTraceString() + '\n';
+            errorMessage += '--------------------------------------------------------------------------';
+            
+            String errorSnippet = ex.getMessage();
+            if (errorSnippet != null && errorSnippet.length() > 255) {
+                errorSnippet = errorSnippet.substring(0, 252) + '...';
+            }
+            
+            Apex_Job_Error__c errorLog = new Apex_Job_Error__c();
+            errorLog.Job_Name__c = jobName;
+            errorLog.Object_Name__c = objectName;
+            errorLog.Error_Message__c = errorMessage;
+            errorLog.Error_Snippet__c = errorSnippet;
+            errorLog.Ids_With_Errors__c = recordIds;
+            errorLog.Additional_Ids__c = recordIds;
+            
+            insert errorLog;
+            
+            System.debug('✅ Error log created: ' + errorLog.Id);
+            
+        } catch (Exception logException) {
+            System.debug('❌ Failed to create error log: ' + logException.getMessage());
+        }
     }
     
     /**
@@ -415,7 +475,7 @@ public without sharing class ISW_StripePaymentHelper {
     }
     
     /**
-     * @description Helper class for payment response - keeping original structure
+     * @description Helper class for payment response
      */
     private class PaymentResponse {
         public String paymentUrl { get; set; }
