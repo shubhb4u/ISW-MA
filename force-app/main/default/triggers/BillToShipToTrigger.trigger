@@ -3,7 +3,7 @@ trigger BillToShipToTrigger on Bill_To_Ship_To__c (after insert, after update, b
    if(Trigger.isBefore)
     {
         if(Trigger.isInsert) BillToShipToTriggerHandler.onBeforeInsert(Trigger.new);
-        //  pw_ccpro.CountryValidator2.Validate(Trigger.new, Trigger.oldMap);
+         pw_ccpro.CountryValidator2.Validate(Trigger.new, Trigger.oldMap);
     }
     
     if(Trigger.isAfter)

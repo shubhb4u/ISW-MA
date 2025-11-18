@@ -140,10 +140,13 @@ public without sharing class ISW_CreateCPQData {
             quoteId = quote.Id;
             
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
+
+            //triggerAvalaraTaxCalculation(quote.Id);
             
             SBQQ__Quote__c createdQuote = [SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,
                                            ApprovalStatus__c, SBQQ__ExpirationDate__c ,Net_Amount_With_Tax__c, AVA_SFCPQ__SalesTaxAmount__c
                                            FROM SBQQ__Quote__c WHERE Id = :quote.Id];
+            
             
             QuoteSummary summary = new QuoteSummary();
             summary.quoteId = createdQuote.Id;
@@ -154,13 +157,13 @@ public without sharing class ISW_CreateCPQData {
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
             summary.totalTaxAmount = createdQuote.AVA_SFCPQ__SalesTaxAmount__c;
             summary.opportunityId = oppList[0].Id;
+            summary.lineItemCount = createdQuote.SBQQ__LineItemCount__c;
             
             Response.quoteSummary = summary;
             Response.success = true;
             Response.isExistingOpportunity = false;
             Response.message = 'Quote created successfully';
             
-            //triggerAvalaraTaxCalculation(createdQuote.Id);
             
         }catch(Exception e){
             String recordIds = '';
@@ -204,13 +207,16 @@ public without sharing class ISW_CreateCPQData {
             
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(checkResult.quoteId, cart.CartItems);
             
+            //triggerAvalaraTaxCalculation(checkResult.quoteId);
+            
             SBQQ__Quote__c quoteToUpdate = new SBQQ__Quote__c(
                 Id = checkResult.quoteId,
                 SBQQ__ExpirationDate__c = Date.today().addDays(30)
             );
             
             update quoteToUpdate;
-            
+
+           
             SBQQ__Quote__c updatedQuote = [
                 SELECT Id, Name, SBQQ__NetAmount__c, SBQQ__LineItemCount__c,ApprovalStatus__c, SBQQ__ExpirationDate__c,Net_Amount_With_Tax__c, AVA_SFCPQ__SalesTaxAmount__c 
                 FROM SBQQ__Quote__c 
@@ -226,13 +232,13 @@ public without sharing class ISW_CreateCPQData {
             summary.expirationDate = updatedQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
             summary.totalTaxAmount = updatedQuote.AVA_SFCPQ__SalesTaxAmount__c;
+            summary.lineItemCount = updatedQuote.SBQQ__LineItemCount__c;
             
             response.quoteSummary = summary;
             response.success = true;
             response.isExistingOpportunity = true;
             response.message = 'Quote updated successfully';
             
-            //triggerAvalaraTaxCalculation(updatedQuote.Id);
             
         } catch(Exception e) {
             String recordIds = checkResult.quoteId + ',' + checkResult.opportunityId;
@@ -270,11 +276,14 @@ public without sharing class ISW_CreateCPQData {
             
             List<SBQQ__QuoteLine__c> quoteLineList = createQuoteLinesFromCart(quote.Id, cart.CartItems);
             
+            //triggerAvalaraTaxCalculation(quote.Id);
+
             SBQQ__Quote__c createdQuote = [
                 SELECT Id, Name, SBQQ__NetAmount__c, AVA_SFCPQ__SalesTaxAmount__c,SBQQ__LineItemCount__c,Net_Amount_With_Tax__c,ApprovalStatus__c, SBQQ__ExpirationDate__c, (select SBQQ__Quantity__c, SBQQ__Number__c from SBQQ__LineItems__r)
                 FROM SBQQ__Quote__c
                 WHERE Id = :quote.Id
             ];
+           
             
             QuoteSummary summary = new QuoteSummary();
             summary.quoteId = createdQuote.Id;
@@ -285,13 +294,13 @@ public without sharing class ISW_CreateCPQData {
             summary.expirationDate = createdQuote.SBQQ__ExpirationDate__c;
             summary.opportunityId = checkResult.opportunityId;
             summary.totalTaxAmount = createdQuote.AVA_SFCPQ__SalesTaxAmount__c;
+            summary.lineItemCount = createdQuote.SBQQ__LineItemCount__c;
             
             response.quoteSummary = summary;
             response.success = true;
             response.isExistingOpportunity = true;
             response.message = 'Quote created for existing opportunity';
             
-           // triggerAvalaraTaxCalculation(createdQuote.Id);
             
         } catch(Exception e) {
             String recordIds = String.valueOf(checkResult.opportunityId);
@@ -333,10 +342,18 @@ public without sharing class ISW_CreateCPQData {
         quote.ApprovalStatus__c = 'Draft';
         quote.SBQQ__Type__c = 'Quote';
         quote.SBQQ__ExpirationDate__c = Date.today().addDays(30);
-        quote.SBQQ__priceBookId__c = priceBookId;
         quote.CurrencyIsoCode = currencyCode;
         quote.SBQQ__StartDate__c = System.Today();
-        quote.SBQQ__SubscriptionTerm__c = 12;
+        quote.SBQQ__OrderBy__c ='SBQQ__SubscriptionTerm__c';
+        quote.SBQQ__ContractingMethod__c ='By Subscription End Date';
+      // Set Subscription Term to null for Amendment or Renewal quotes; otherwise default to 12 months.
+        if(quote.SBQQ__Type__c=='Amendment' || quote.SBQQ__Type__c=='Renewal'){
+             quote.SBQQ__SubscriptionTerm__c = null;
+        }else{
+            quote.SBQQ__SubscriptionTerm__c = 12;
+            quote.SBQQ__priceBookId__c = priceBookId;
+        }
+        
         
         insert quote;
         return quote;
@@ -360,7 +377,8 @@ public without sharing class ISW_CreateCPQData {
             quoteLine.SBQQ__StartDate__c = System.Today();
             
             Product2 product = productMap.get(cartItem.Product2Id);
-            if(product != null && cartItem.Product2Id != null && cartItem.product2.SBQQ__SubscriptionType__c != null && cartItem.product2.SBQQ__SubscriptionPricing__c != null) {
+            //if(product != null && cartItem.Product2Id != null && cartItem.product2.SBQQ__SubscriptionType__c != null && cartItem.product2.SBQQ__SubscriptionPricing__c != null) {
+                if(product != null && cartItem.Product2Id != null) {
                 quoteLine.SBQQ__DefaultSubscriptionTerm__c = product.SBQQ__SubscriptionTerm__c != null ? product.SBQQ__SubscriptionTerm__c : 12;
                 quoteLine.SBQQ__SubscriptionTerm__c = product.SBQQ__SubscriptionTerm__c;
                 quoteLine.SBQQ__SubscriptionPricing__c = product.SBQQ__SubscriptionPricing__c;
@@ -373,7 +391,7 @@ public without sharing class ISW_CreateCPQData {
                 quoteline.SBQQ__TaxCode__c = product.SBQQ__TaxCode__c;
                 quoteline.Business_Category__c = product.Business_Category__c;
                 quoteline.SBQQ__SubscriptionBase__c = product.SBQQ__SubscriptionBase__c;
-                quoteline.Family__c = product.Family;
+                quoteline.Family__c = product.Family__c;
                 quoteline.ProductLine__c = product.ProductLine__c;
                 quoteline.ProductType__c = product.ProductType__c;
                 quoteline.LicenseType__c = product.LicenseType__c;
@@ -393,6 +411,8 @@ public without sharing class ISW_CreateCPQData {
         if(!quoteLineList.isEmpty()) {
             insert quoteLineList;
         }
+
+        
         
         return quoteLineList;
     }
@@ -576,17 +596,36 @@ public without sharing class ISW_CreateCPQData {
             
             accountId = (String) dataMap.get('Account__c');
             
-            Integer existingCount = [
-                SELECT COUNT() 
+            // ✅ Check for existing primary Bill To Ship To record
+            // ✅ FIXED: Query Account__c field so we can access it later
+            List<Bill_To_Ship_To__c> existingRecords = [
+                SELECT Id, Account__c, Primary_Bill_To__c, Primary_Ship_To__c,
+                    Attention_To__c, Country_Picklist__c, Country__c,
+                    Street_1__c, Street_2__c, City__c, State__c, Zip_Postal_Code__c
                 FROM Bill_To_Ship_To__c 
                 WHERE Account__c = :accountId
+                AND (Primary_Bill_To__c = true OR Primary_Ship_To__c = true)
+                ORDER BY LastModifiedDate DESC
+                LIMIT 1
             ];
             
-            Boolean markAsPrimary = (existingCount == 0);
+            Bill_To_Ship_To__c record;
+            Boolean isNewRecord = existingRecords.isEmpty();
             
-            Bill_To_Ship_To__c record = new Bill_To_Ship_To__c();
+            if (isNewRecord) {
+                // ✅ Create new record
+                record = new Bill_To_Ship_To__c();
+                record.Account__c = accountId;
+                record.Primary_Bill_To__c = true;
+                record.Primary_Ship_To__c = true;
+                System.debug('📝 Creating new Bill_To_Ship_To record for Account: ' + accountId);
+            } else {
+                // ✅ Update existing record
+                record = existingRecords[0];
+                System.debug('📝 Updating existing Bill_To_Ship_To: ' + record.Id);
+            }
             
-            record.Account__c = accountId;
+            // ✅ Update all fields (whether new or existing)
             record.Attention_To__c = (String) dataMap.get('Attention_To__c');
             record.Country_Picklist__c = (String) dataMap.get('Country_Picklist__c');
             record.Country__c = (String) dataMap.get('Country__c');
@@ -596,9 +635,8 @@ public without sharing class ISW_CreateCPQData {
             record.State__c = (String) dataMap.get('State__c');
             record.Zip_Postal_Code__c = (String) dataMap.get('Zip_Postal_Code__c');
             
-            record.Primary_Bill_To__c = markAsPrimary;
-            record.Primary_Ship_To__c = markAsPrimary;
             
+            // ✅ Validate required fields
             if (String.isBlank(record.Account__c)) {
                 throw new AuraHandledException('Account is required');
             }
@@ -615,28 +653,56 @@ public without sharing class ISW_CreateCPQData {
                 throw new AuraHandledException('Zip/Postal code is required');
             }
             
-            insert record;
+            // ✅ Upsert (insert if new, update if existing)
+            upsert record;
             recordId = record.Id;
             
-            if (markAsPrimary) {
-                try {
-                    Account acc = [SELECT Id FROM Account WHERE Id = :record.Account__c LIMIT 1];
+            System.debug('✅ Bill_To_Ship_To saved successfully: ' + recordId);
+            
+            // ✅ Update Account Legal Entity (always, whether new or updated)
+            try {
+                Account acc = [SELECT Id, Legal_Entity__c, Primary_Bill_To__c, Primary_Ship_To__c FROM Account WHERE Id = :record.Account__c LIMIT 1];
+                
+                Id newLegalEntityId = getLegalEntity(record.Country_Picklist__c);
+                
+                // Only update if Legal Entity changed
+                Boolean needsUpdate = false;
+                
+                if (acc.Primary_Bill_To__c != record.Id) {
                     acc.Primary_Bill_To__c = record.Id;
-                    acc.Primary_Ship_To__c = record.Id;
-                    update acc;
-                } catch (Exception accException) {
-                    createErrorLog(
-                        'ISW_CreateCPQData.saveBillToShipTo - Account Update',
-                        'Account',
-                        record.Account__c,
-                        accException
-                    );
+                    needsUpdate = true;
                 }
+                if (acc.Primary_Ship_To__c != record.Id) {
+                    acc.Primary_Ship_To__c = record.Id;
+                    needsUpdate = true;
+                }
+                if (acc.Legal_Entity__c != newLegalEntityId) {
+                    acc.Legal_Entity__c = newLegalEntityId;
+                    needsUpdate = true;
+                }
+                
+                if (needsUpdate) {
+                    update acc;
+                    System.debug('✅ Account updated with Primary addresses and Legal Entity');
+                } else {
+                    System.debug('ℹ️ Account already up to date - no update needed');
+                }
+                
+            } catch (Exception accException) {
+                System.debug('❌ Error updating Account: ' + accException.getMessage());
+                createErrorLog(
+                    'ISW_CreateCPQData.saveBillToShipTo - Account Update',
+                    'Account',
+                    record.Account__c,
+                    accException
+                );
+                // Don't throw - address was saved successfully even if account update failed
             }
             
             return record;
             
         } catch (DmlException e) {
+            System.debug('❌ DML Error in saveBillToShipTo: ' + e.getDmlMessage(0));
             createErrorLog(
                 'ISW_CreateCPQData.saveBillToShipTo',
                 'Bill_To_Ship_To__c',
@@ -645,6 +711,8 @@ public without sharing class ISW_CreateCPQData {
             );
             throw new AuraHandledException('Error saving address: ' + e.getDmlMessage(0));
         } catch (Exception e) {
+            System.debug('❌ General Error in saveBillToShipTo: ' + e.getMessage());
+            System.debug('Stack trace: ' + e.getStackTraceString());
             createErrorLog(
                 'ISW_CreateCPQData.saveBillToShipTo',
                 'Bill_To_Ship_To__c',
@@ -652,6 +720,61 @@ public without sharing class ISW_CreateCPQData {
                 e
             );
             throw new AuraHandledException('Error saving Bill To Ship To: ' + e.getMessage());
+        }
+    }
+
+    /**
+     * @description Get Legal Entity based on country
+     * US/Canada → ISW LLC
+     * International → ISW International ULTD
+     * @param country The country code or name (e.g., "US", "CA", "United States", "Canada")
+     * @return Legal Entity Id
+     */
+    private static Id getLegalEntity(String country) {
+        try {
+            String legalEntityName;
+            
+            // Normalize country input for comparison
+            String normalizedCountry = (country != null) ? country.trim().toUpperCase() : '';
+            
+            // Check if US or Canada
+            if (normalizedCountry == 'US' || 
+                normalizedCountry == 'USA' || 
+                normalizedCountry == 'UNITED STATES' || 
+                normalizedCountry == 'UNITED STATES OF AMERICA' ||
+                normalizedCountry == 'CA' || 
+                normalizedCountry == 'CAN' || 
+                normalizedCountry == 'CANADA') {
+                
+                legalEntityName = 'ISW LLC';
+                
+            } else {
+                // All other countries = International
+                legalEntityName = 'ISW International ULTD';
+            }
+            
+            // Query for the legal entity
+            List<blng__LegalEntity__c> legalEntities = [
+                SELECT Id, Name 
+                FROM blng__LegalEntity__c 
+                WHERE Name = :legalEntityName 
+                LIMIT 1
+            ];
+            
+            if (legalEntities.isEmpty()) {
+                throw new AuraHandledException('Legal Entity not found: ' + legalEntityName);
+            }
+            
+            return legalEntities[0].Id;
+            
+        } catch (Exception e) {
+            createErrorLog(
+                'ISW_CreateCPQData.getLegalEntity',
+                'blng__LegalEntity__c',
+                'Country: ' + country,
+                e
+            );
+            throw e;
         }
     }
     
@@ -733,6 +856,7 @@ public without sharing class ISW_CreateCPQData {
             ];
             
             if (masterSystems.isEmpty()) {
+                // If no System_Master exists, log warning and return null
                 System.debug('⚠️ No System_Master__c record found for "Other ERP"');
                 return null;
             }
@@ -748,6 +872,10 @@ public without sharing class ISW_CreateCPQData {
             newSystem.Date_Verified__c = System.today();
             
             insert newSystem;
+
+            Account acc = [Select id, Primary_ERP_EPM_System__c from Account where Id =: accountId];
+            acc.Primary_ERP_EPM_System__c = 'Other';
+            update acc;
             
             return newSystem.Id;
             
@@ -772,7 +900,7 @@ public without sharing class ISW_CreateCPQData {
         return options;
     }
     
-    @future
+    
     public static void triggerAvalaraTaxCalculation(Id quoteId) {
         
         try {
@@ -862,7 +990,7 @@ public without sharing class ISW_CreateCPQData {
         @AuraEnabled
         public Decimal subtotal { get; set; }
         @AuraEnabled
-        public Integer lineItemCount { get; set; }
+        public Decimal lineItemCount { get; set; }
         @AuraEnabled
         public String status { get; set; }
         @AuraEnabled

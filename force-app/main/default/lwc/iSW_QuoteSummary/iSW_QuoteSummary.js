@@ -1,4 +1,4 @@
-import { LightningElement, wire } from 'lwc';
+import { LightningElement, wire, track } from 'lwc';
 import { CheckoutInformationAdapter } from "commerce/checkoutApi";
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import createOpportunitiesAndQuotesFromCartData from '@salesforce/apex/ISW_CreateCPQData.createOpportunitiesAndQuotesFromCartData';
@@ -22,8 +22,9 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
     isPreview = false;
     isProcessing = false;
     showWaitingForPayment = false;
-    showAddressForm = true;
     isSavingAddress = false;
+    showQuoteSummary = false;
+    isAddressLocked = false; // ✅ NEW: Flag to lock address fields
     CurrencyIsoCode = '';
     accountId = '';
     billToShipToId = null;
@@ -31,17 +32,15 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
     pollingIntervalId;
     pollingTimeoutId;
     countryOptions = [];
-
-    formData = {
-        firstName: '',
-        lastName: '',
-        Country_Picklist__c: '',
-        Street_1__c: '',
-        Street_2__c: '',
-        City__c: '',
-        State__c: '',
-        Zip_Postal_Code__c: ''
-    };
+    
+    @track firstName = '';
+    @track lastName = '';
+    @track country = '';
+    @track street1 = '';
+    @track street2 = '';
+    @track city = '';
+    @track state = '';
+    @track zipCode = '';
 
 
     @wire(CheckoutInformationAdapter, {})
@@ -73,7 +72,6 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
     connectedCallback() {
         console.log('Component connected');
         
-        // ✅ Fallback: Load picklist via Apex (runs in system context) to avoid UI API 403s
         getCountryPicklist()
             .then((options) => {
                 if (Array.isArray(options) && options.length) {
@@ -81,14 +79,11 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
                         label: opt.label,
                         value: opt.value
                     }));
-                    console.log('✅ Country picklist loaded via Apex:', this.countryOptions.length);
-                } else {
-                    console.warn('⚠️ Apex picklist returned empty; keeping fallback:', this.countryOptions.length);
+                    console.log('✅ Country picklist loaded:', this.countryOptions.length);
                 }
             })
             .catch((error) => {
-                console.error('❌ Error loading country picklist via Apex:', error);
-                console.log('Using fallback country options:', this.countryOptions.length);
+                console.error('❌ Error loading country picklist:', error);
             });
     }
 
@@ -144,6 +139,11 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
         return !this.hasQuote || this.isLoading;
     }
 
+    // ✅ NEW: Getter for showing edit button
+    get showEditButton() {
+        return this.isAddressLocked && !this.showQuoteSummary;
+    }
+
     async loadExistingAddress() {
         this.isLoading = true;
         try {
@@ -156,27 +156,23 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
                 
                 const fullName = result.Attention_To__c || '';
                 const nameParts = fullName.trim().split(' ');
-                const firstName = nameParts[0] || '';
-                const lastName = nameParts.slice(1).join(' ') || '';
                 
-                this.formData = {
-                    firstName: firstName,
-                    lastName: lastName,
-                    Country_Picklist__c: result.Country_Picklist__c || '',
-                    Street_1__c: result.Street_1__c || '',
-                    Street_2__c: result.Street_2__c || '',
-                    City__c: result.City__c || '',
-                    State__c: result.State__c || '',
-                    Zip_Postal_Code__c: result.Zip_Postal_Code__c || ''
-                };
+                this.firstName = nameParts[0] || '';
+                this.lastName = nameParts.slice(1).join(' ') || '';
+                this.country = result.Country_Picklist__c || '';
+                this.street1 = result.Street_1__c || '';
+                this.street2 = result.Street_2__c || '';
+                this.city = result.City__c || '';
+                this.state = result.State__c || '';
+                this.zipCode = result.Zip_Postal_Code__c || '';
                 
-                console.log('Form pre-filled with existing address');
+                console.log('✅ Form auto-populated with existing address');
             } else {
-                console.log('No existing address found - form will be empty');
+                console.log('ℹ️ No existing address found - form will be empty');
                 this.hasExistingAddress = false;
             }
         } catch (error) {
-            console.error('Error loading existing address:', error);
+            console.error('❌ Error loading existing address:', error);
             this.hasExistingAddress = false;
         } finally {
             this.isLoading = false;
@@ -184,47 +180,54 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
     }
 
     handleFirstNameChange(event) {
-        this.formData.firstName = event.target.value;
+        this.firstName = event.target.value;
     }
 
     handleLastNameChange(event) {
-        this.formData.lastName = event.target.value;
+        this.lastName = event.target.value;
     }
 
     handleCountryChange(event) {
-        this.formData.Country_Picklist__c = event.detail.value; 
+        this.country = event.detail.value;
         console.log('Country selected:', event.detail.value);
     }
 
     handleStreet1Change(event) {
-        this.formData.Street_1__c = event.target.value;
+        this.street1 = event.target.value;
     }
 
     handleStreet2Change(event) {
-        this.formData.Street_2__c = event.target.value;
+        this.street2 = event.target.value;
     }
 
     handleCityChange(event) {
-        this.formData.City__c = event.target.value;
+        this.city = event.target.value;
     }
 
     handleStateChange(event) {
-        this.formData.State__c = event.target.value; 
-        console.log('State entered:', event.target.value);
+        this.state = event.target.value;
     }
 
     handleZipChange(event) {
-        this.formData.Zip_Postal_Code__c = event.target.value;
+        this.zipCode = event.target.value;
+    }
+
+    // ✅ NEW: Edit address handler
+    handleEditAddress() {
+        this.isAddressLocked = false;
+        this.showQuoteSummary = false;
+        this.quoteData = null;
+        console.log('🔓 Address unlocked for editing');
     }
 
     async handleFormSubmit(event) {
         event.preventDefault();
         
         // Validate required fields
-        if (!this.formData.firstName || !this.formData.lastName || 
-            !this.formData.Country_Picklist__c || !this.formData.Street_1__c ||
-            !this.formData.City__c || !this.formData.State__c || 
-            !this.formData.Zip_Postal_Code__c) {
+        if (!this.firstName || !this.lastName || 
+            !this.country || !this.street1 ||
+            !this.city || !this.state || 
+            !this.zipCode) {
             
             this.dispatchEvent(
                 new ShowToastEvent({
@@ -236,47 +239,25 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
             return;
         }
     
-        // ✅ If we have an existing address, skip save and go straight to quote
-        if (this.hasExistingAddress && this.billToShipToId) {
-            console.log('Using existing Bill To Ship To:', this.billToShipToId);
-            this.showAddressForm = false; // Hide form after clicking Next
-            
-            this.dispatchEvent(
-                new ShowToastEvent({
-                    title: 'Success',
-                    message: 'Using existing address',
-                    variant: 'success'
-                })
-            );
-    
-            // Create quote immediately with existing address
-            if (this.cartId) {
-                this.isLoading = true;
-                await this.createQuote(this.cartId);
-            }
-            return;
-        }
-    
-        // ✅ No existing address - create new one
         this.isSavingAddress = true;
         this.errorMessage = '';
     
         try {
-            const fullName = `${this.formData.firstName} ${this.formData.lastName}`.trim();
+            const fullName = `${this.firstName} ${this.lastName}`.trim();
             
             const billToShipToData = {
                 Account__c: this.accountId,
                 Attention_To__c: fullName,
-                Country_Picklist__c: this.formData.Country_Picklist__c,
-                Country__c: this.formData.Country_Picklist__c,
-                Street_1__c: this.formData.Street_1__c,
-                Street_2__c: this.formData.Street_2__c,
-                City__c: this.formData.City__c,
-                State__c: this.formData.State__c,
-                Zip_Postal_Code__c: this.formData.Zip_Postal_Code__c
+                Country_Picklist__c: this.country,
+                Country__c: this.country,
+                Street_1__c: this.street1,
+                Street_2__c: this.street2,
+                City__c: this.city,
+                State__c: this.state,
+                Zip_Postal_Code__c: this.zipCode
             };
             
-            console.log('Creating new Bill To Ship To:', JSON.stringify(billToShipToData));
+            console.log('💾 Saving/Updating Bill To Ship To:', JSON.stringify(billToShipToData));
             
             const result = await saveBillToShipTo({ 
                 billToShipToData: JSON.stringify(billToShipToData)
@@ -284,19 +265,27 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
     
             if (result && result.Id) {
                 this.billToShipToId = result.Id;
+                const wasExisting = this.hasExistingAddress;
                 this.hasExistingAddress = true;
-                this.showAddressForm = false; // Hide form after creating address
+                
+                const message = wasExisting ? 'Address updated successfully' : 'Address saved successfully';
                 
                 this.dispatchEvent(
                     new ShowToastEvent({
                         title: 'Success',
-                        message: 'Address saved successfully',
+                        message: message,
                         variant: 'success'
                     })
                 );
     
-                // Now create the quote with new address
-                console.log('Address saved, creating quote...');
+                // ✅ Lock the address fields
+                this.isAddressLocked = true;
+                
+                // Show quote summary section
+                this.showQuoteSummary = true;
+                
+                // Create/update the quote
+                console.log('📊 Creating/updating quote...');
                 if (this.cartId) {
                     this.isLoading = true;
                     await this.createQuote(this.cartId);
@@ -306,7 +295,7 @@ export default class ISW_QuoteSummary extends NavigationMixin(LightningElement) 
             }
     
         } catch (error) {
-            console.error('Error saving address:', error);
+            console.error('❌ Error saving address:', error);
             this.errorMessage = error.body?.message || error.message || 'Failed to save address';
             this.dispatchEvent(
                 new ShowToastEvent({
